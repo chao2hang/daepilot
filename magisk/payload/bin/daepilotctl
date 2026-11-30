@@ -651,21 +651,37 @@ pin_node_urls() {
 # carrier resolvers answer raw queries. Send domestic lookups through the
 # proxy's googledns instead; Wi-Fi/private resolvers keep the direct path.
 apply_cellular_dns_mode() {
-  local file wan tmp
+  local file wan dns1 tmp ip_doh
   file="$1"
   wan="$2"
+  dns1="$3"
   case "$wan" in rmnet*) ;; *) return 0 ;; esac
   grep -q 'googledns:' "$file" 2>/dev/null || return 0
   [ -n "$(proxy_node_hosts "$file" 2>/dev/null)" ] || return 0
-  # A domestic DoH upstream (HTTPS/TLS) does not use port 53, so the
-  # rmnet self-capture workaround is unnecessary. Keep CN names on it
-  # instead of forcing them through the slower foreign DoH.
-  grep -qE "alidns: '(https|tls)://" "$file" 2>/dev/null && return 0
+  # A hostname DoH keeps a valid SAN and resolves through bootstrap, so the
+  # carrier's rmnet interception of public resolvers does not apply; leave CN
+  # names on it. An IP-literal DoH (https://223.5.5.5/...) has no name to bind
+  # the certificate to, and carriers intercept it on cellular exactly like the
+  # old port-53 upstream (x509 "no IP SAN" / expired cert, then timeouts), so
+  # it gets the same treatment as the UDP case: CN moves to the proxy resolver.
+  ip_doh=""
+  if grep -qE "alidns: '(https|tls)://" "$file" 2>/dev/null; then
+    grep -qE "alidns: '(https|tls)://[0-9]+(\.[0-9]+){3}" "$file" 2>/dev/null || return 0
+    ip_doh=1
+  fi
   tmp="$file.cdns.$$"
-  if sed 's/^\([[:space:]]*qname(geosite:cn)[[:space:]]*->[[:space:]]*\)alidns[[:space:]]*$/\1googledns/' \
-      "$file" > "$tmp" 2>/dev/null; then
-    mv "$tmp" "$file" 2>/dev/null
-    chmod 600 "$file" 2>/dev/null
+  # Replace the intercepted IP-literal DoH with the carrier resolver so the
+  # non-CN lookups that still use alidns (e.g. Play download hosts) reach a
+  # working endpoint, then move CN names to the proxy resolver.
+  cn_rule='s/^\([[:space:]]*qname(geosite:cn)[[:space:]]*->[[:space:]]*\)alidns[[:space:]]*$/\1googledns/'
+  if [ -n "$ip_doh" ] && [ -n "$dns1" ]; then
+    sed -e "s|^\([[:space:]]*alidns:\).*|\1 'udp://$dns1:53'|" \
+        -e "$cn_rule" "$file" > "$tmp" 2>/dev/null
+  else
+    sed "$cn_rule" "$file" > "$tmp" 2>/dev/null
+  fi
+  if [ -s "$tmp" ]; then
+    mv "$tmp" "$file" 2>/dev/null && chmod 600 "$file" 2>/dev/null
   else
     rm -f "$tmp" 2>/dev/null
   fi
@@ -721,7 +737,7 @@ stage_config() {
     rm -f "$norm" 2>/dev/null
     if [ -s "$tmp" ] && mv "$tmp" "$dst" 2>/dev/null; then
       pin_node_urls "$dst"
-      apply_cellular_dns_mode "$dst" "$wan"
+      apply_cellular_dns_mode "$dst" "$wan" "$dns1"
       apply_ipv4_only_dns "$dst"
       normalize_lan_config "$dst"
       return 0
@@ -730,7 +746,7 @@ stage_config() {
   fi
   rm -f "$norm" 2>/dev/null
   cp "$src" "$dst"
-  apply_cellular_dns_mode "$dst" "$wan"
+  apply_cellular_dns_mode "$dst" "$wan" "$dns1"
   apply_ipv4_only_dns "$dst"
   normalize_lan_config "$dst"
 }

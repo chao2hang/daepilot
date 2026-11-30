@@ -812,8 +812,11 @@ assert_contains "$BASE/rootfs/config/config.dae" "qtype(AAAA) && !qname(geosite:
   "IPv4-only proxy blocks foreign AAAA lookups"
 FAKE_MOBILE=""
 
-# 17b. A domestic DoH upstream does not use port 53, so the cellular rewrite
-#      must leave CN names on it instead of forcing the foreign DoH.
+# 17b. An IP-literal domestic DoH (https://223.5.5.5/...) has no name to bind
+#      its certificate to; carriers intercept it on rmnet exactly like the old
+#      port-53 upstream ("no IP SAN" / expired cert, then timeouts). Treat it
+#      like the UDP case: replace it with the carrier resolver and move CN
+#      names to the proxy resolver.
 setup_base "$CTL_SRC"
 CTL_UNDER_TEST="$BASE/bin/daepilotctl"
 FAKE_MOBILE=1
@@ -849,13 +852,59 @@ routing {
 }
 EOF
 out="$(run_ctl apply "$BASE/staging/config.dae")"; rc=$?
-assert_eq "$rc" "0" "apply with domestic DoH on cellular succeeds"
+assert_eq "$rc" "0" "apply with intercepted IP-literal DoH on cellular succeeds"
+assert_contains "$BASE/rootfs/config/config.dae" "qname(geosite:cn) -> googledns" \
+  "IP-literal DoH: CN names fall back to the proxy resolver"
+assert_contains "$BASE/rootfs/config/config.dae" "alidns: 'udp://10.2.164.1:53'" \
+  "IP-literal DoH: intercepted upstream is replaced by the carrier resolver"
+assert_not_contains "$BASE/rootfs/config/config.dae" "https://223.5.5.5/dns-query" \
+  "IP-literal DoH: intercepted upstream is not kept"
+FAKE_MOBILE=""
+FAKE_DUMPSYS=""
+
+# 17c. A hostname DoH keeps a valid SAN and a bootstrap path, so it survives
+#      rmnet interception; CN names must stay on it.
+setup_base "$CTL_SRC"
+CTL_UNDER_TEST="$BASE/bin/daepilotctl"
+FAKE_MOBILE=1
+FAKE_DUMPSYS=1
+cat > "$BASE/staging/config.dae" <<'EOF'
+global {
+  wan_interface: auto
+}
+dns {
+  upstream {
+    alidns: 'https://doh.pub/dns-query'
+    googledns: 'https://1.1.1.1/dns-query'
+  }
+  routing {
+    request {
+      qname(geosite:cn) -> alidns
+      fallback: googledns
+    }
+  }
+}
+node {
+  a: 'trojan://pw@a.example:443#a'
+}
+group {
+  proxy {
+    filter: name('a')
+    policy: fixed(0)
+  }
+}
+routing {
+  fallback: proxy
+}
+EOF
+out="$(run_ctl apply "$BASE/staging/config.dae")"; rc=$?
+assert_eq "$rc" "0" "apply with hostname DoH on cellular succeeds"
 assert_contains "$BASE/rootfs/config/config.dae" "qname(geosite:cn) -> alidns" \
-  "domestic DoH keeps CN names on the domestic resolver"
-assert_contains "$BASE/rootfs/config/config.dae" "alidns: 'https://223.5.5.5/dns-query'" \
-  "domestic DoH upstream is preserved on cellular"
+  "hostname DoH keeps CN names on the domestic resolver"
+assert_contains "$BASE/rootfs/config/config.dae" "alidns: 'https://doh.pub/dns-query'" \
+  "hostname DoH upstream is preserved on cellular"
 assert_not_contains "$BASE/rootfs/config/config.dae" "qname(geosite:cn) -> googledns" \
-  "domestic DoH is not rewritten to the foreign resolver"
+  "hostname DoH is not rewritten to the foreign resolver"
 FAKE_MOBILE=""
 FAKE_DUMPSYS=""
 
