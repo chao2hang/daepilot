@@ -264,7 +264,7 @@ private fun HomeHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("Chaos Pilot", style = MaterialTheme.typography.titleLarge)
+            Text("Chaos", style = MaterialTheme.typography.titleLarge)
             Text(
                 "${BuildConfig.VERSION_NAME.substringBefore("-debug")} · dae $daeVersion",
                 style = MaterialTheme.typography.bodySmall,

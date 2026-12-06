@@ -9,16 +9,16 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/magisk"
 DIST="$ROOT/dist"
 ASSETS="$ROOT/app/src/main/assets"
-NAME="daepilot-module.zip"
+NAME="chaos-module.zip"
 
-for f in payload/bin/dae payload/bin/daepilotctl payload/geo/geosite.dat payload/geo/geoip.dat; do
+for f in payload/bin/dae payload/bin/chaosctl payload/geo/geosite.dat payload/geo/geoip.dat; do
   if [ ! -f "$SRC/$f" ]; then
     echo "missing: magisk/$f" >&2
     exit 1
   fi
 done
 
-chmod 755 "$SRC/payload/bin/dae" "$SRC/payload/bin/daepilotctl" \
+chmod 755 "$SRC/payload/bin/dae" "$SRC/payload/bin/chaosctl" \
   "$SRC/customize.sh" "$SRC/service.sh" "$SRC/action.sh" "$SRC/uninstall.sh"
 
 mkdir -p "$DIST" "$ASSETS"

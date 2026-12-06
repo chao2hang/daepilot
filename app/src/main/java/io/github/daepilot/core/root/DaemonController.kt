@@ -130,7 +130,7 @@ class DaemonController(
                     return@controlled ActionResult(false, "未获得 root 权限")
                 }
                 if (!isModuleInstalled()) {
-                    return@controlled ActionResult(false, "尚未安装 DaePilot Magisk 模块")
+                    return@controlled ActionResult(false, "尚未安装 Chaos Magisk 模块")
                 }
                 if (!root.writeFile(DaePaths.STAGING, config, "600")) {
                     return@controlled ActionResult(false, "无法写入暂存配置（$DaePaths.STAGING）")
@@ -160,7 +160,7 @@ class DaemonController(
                     return@controlled ActionResult(false, "未获得 root 权限")
                 }
                 if (!isModuleInstalled()) {
-                    return@controlled ActionResult(false, "尚未安装 DaePilot Magisk 模块")
+                    return@controlled ActionResult(false, "尚未安装 Chaos Magisk 模块")
                 }
                 val resolved = LinkedHashMap<String, Int>()
                 val pm = context.packageManager
@@ -241,7 +241,7 @@ class DaemonController(
     suspend fun installBundledModule(): ActionResult = withContext(Dispatchers.IO) {
         controlled {
             if (!root.isRootAvailable()) return@controlled ActionResult(false, "未获得 root 权限")
-            val zip = File(context.cacheDir, "daepilot-module.zip")
+            val zip = File(context.cacheDir, "chaos-module.zip")
             val copied = runCatching {
                 context.assets.open(DaePaths.MODULE_ASSET).use { input ->
                     zip.outputStream().use { output -> input.copyTo(output) }
@@ -250,7 +250,7 @@ class DaemonController(
             if (!copied || zip.length() < 1024) {
                 return@controlled ActionResult(
                     false,
-                    "安装包内置模块缺失，请在 Releases 下载 daepilot-module.zip 后通过 Magisk 刷入",
+                    "安装包内置模块缺失，请在 Releases 下载 chaos-module.zip 后通过 Magisk 刷入",
                 )
             }
             val quoted = RootShell.quote(zip.absolutePath)

@@ -2,10 +2,10 @@ package io.github.daepilot.core.root
 
 /** Fixed on-device locations shared by the app, Magisk module and daemon script. */
 object DaePaths {
-    const val BASE = "/data/adb/daepilot"
-    const val MODULE = "/data/adb/modules/daepilot"
+    const val BASE = "/data/adb/chaos"
+    const val MODULE = "/data/adb/modules/chaos"
     const val MODULE_PROP = "$MODULE/module.prop"
-    const val CTL = "$BASE/bin/daepilotctl"
+    const val CTL = "$BASE/bin/chaosctl"
     const val DAE = "$BASE/bin/dae"
     const val ROOTFS = "$BASE/rootfs"
     const val CONFIG_DIR = "$BASE/config"
@@ -23,5 +23,5 @@ object DaePaths {
     const val ENABLED = "$BASE/enabled"
     const val VERSION = "$BASE/bin/VERSION"
 
-    const val MODULE_ASSET = "daepilot-module.zip"
+    const val MODULE_ASSET = "chaos-module.zip"
 }

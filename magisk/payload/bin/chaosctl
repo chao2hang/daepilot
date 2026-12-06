@@ -1,9 +1,9 @@
 #!/system/bin/sh
-# DaePilot data-plane controller.
+# Chaos data-plane controller.
 #
 # All daemon lifecycle operations live here so the app, the boot service and
 # the watchdog share one implementation. dae runs inside a chroot under
-# /data/adb/daepilot/rootfs, detached from the calling (app) process.
+# /data/adb/chaos/rootfs, detached from the calling (app) process.
 #
 # Mount safety: the chroot is prepared in a private mount namespace created by
 # `unshare -m`. Its mounts (including the /dev rbind) are destroyed with the
@@ -13,10 +13,10 @@
 # Commands: start stop restart reload enable disable apply validate status logs
 #           clearlog diagnose watch
 
-BASE="${DAEPILOT_BASE:-/data/adb/daepilot}"
+BASE="${CHAOS_BASE:-${DAEPILOT_BASE:-/data/adb/chaos}}"
 ROOTFS="$BASE/rootfs"
 DAE="$BASE/bin/dae"
-CTL="$BASE/bin/daepilotctl"
+CTL="$BASE/bin/chaosctl"
 GEO_DIR="$BASE/geo"
 CONF_DIR="$BASE/config"
 CONF="$CONF_DIR/config.dae"
@@ -45,7 +45,7 @@ WAN_CANDIDATE="$RUN/wan.candidate"
 WAN_CANDIDATE_COUNT="$RUN/wan.candidate.count"
 NODE_HOSTS_CACHE="$RUN/node.hosts"
 BYPASS_UIDS="$RUN/bypass_uids"
-BYPASS_CHAIN="daepilot_bypass"
+BYPASS_CHAIN="chaos_bypass"
 LAN_FILE="$RUN/lan.interfaces"
 LAN_AUTO="$RUN/lan.auto"
 LAN_HOOK_STATE="$RUN/lan.hook"
@@ -968,7 +968,7 @@ ensure_geodata() {
       cp "$src" "$dest" 2>/dev/null || { fail "无法安装地理数据：$name"; return 1; }
       chmod 644 "$dest" 2>/dev/null
     elif [ ! -f "$dest" ]; then
-      fail "缺少地理数据 $name，请重新安装 DaePilot 模块"
+      fail "缺少地理数据 $name，请重新安装 Chaos 模块"
       return 1
     fi
   done
@@ -1103,7 +1103,7 @@ watchdog_pid() {
     fi
   fi
   if [ -z "$pid" ]; then
-    for candidate in $(process_pids_matching 'daepilotctl watch'); do
+    for candidate in $(process_pids_matching 'chaosctl watch'); do
       [ "$candidate" = "$$" ] && continue
       state="$(proc_state "$candidate" 2>/dev/null)"
       [ "$state" = "Z" ] && continue
@@ -1775,7 +1775,7 @@ watch_loop() {
     [ "$other" = "$$" ] && continue
     [ "$parent" = "$$" ] && continue
     case "$rest" in
-      *"daepilotctl watch") others="$others $other" ;;
+      *"chaosctl watch") others="$others $other" ;;
     esac
   done <<EOF
 $(ps -A -o PID,PPID,ARGS 2>/dev/null)
@@ -2077,7 +2077,7 @@ diagnose() {
   grep -q cgroup2 /proc/mounts 2>/dev/null && echo "cgroup2=1" || echo "cgroup2=0"
   echo "selinux=$(getenforce 2>/dev/null || echo Unknown)"
   echo "mem_available_kb=$(awk '/MemAvailable/ {print $2}' /proc/meminfo 2>/dev/null)"
-  [ -d /data/adb/modules/daepilot ] && echo "module=1" || echo "module=0"
+  [ -d /data/adb/modules/chaos ] && echo "module=1" || echo "module=0"
   [ -x "$DAE" ] && echo "dae=1" || echo "dae=0"
   [ -f "$CONF" ] && echo "config=1" || echo "config=0"
   echo "dae_pids=$(dae_pids 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"

@@ -1,11 +1,11 @@
 #!/system/bin/sh
 # Magisk action button: toggle the data plane and print a short status.
 
-BASE=/data/adb/daepilot
-CTL="$BASE/bin/daepilotctl"
+BASE=/data/adb/chaos
+CTL="$BASE/bin/chaosctl"
 
 if [ ! -x "$CTL" ]; then
-  echo "DaePilot 控制脚本缺失"
+  echo "Chaos 控制脚本缺失"
   exit 1
 fi
 

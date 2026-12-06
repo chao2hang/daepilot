@@ -6,10 +6,10 @@ PROPFILE=true
 POSTFSDATA=false
 LATESTARTSERVICE=true
 
-BASE=/data/adb/daepilot
+BASE=/data/adb/chaos
 
 ui_print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-ui_print " DaePilot · dae eBPF 数据面"
+ui_print " Chaos · dae eBPF 数据面"
 ui_print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
 if [ "$BOOTMODE" != true ]; then
@@ -61,7 +61,7 @@ if [ ! -L "$BASE/rootfs/var/run" ]; then
 fi
 
 cp -f "$MODPATH/payload/bin/dae" "$BASE/bin/dae"
-cp -f "$MODPATH/payload/bin/daepilotctl" "$BASE/bin/daepilotctl"
+cp -f "$MODPATH/payload/bin/chaosctl" "$BASE/bin/chaosctl"
 cp -f "$MODPATH/payload/bin/VERSION" "$BASE/bin/VERSION" 2>/dev/null || echo "unknown" > "$BASE/bin/VERSION"
 cp -f "$MODPATH/payload/geo/geosite.dat" "$BASE/geo/geosite.dat"
 cp -f "$MODPATH/payload/geo/geoip.dat" "$BASE/geo/geoip.dat"
@@ -69,7 +69,7 @@ cp -f "$MODPATH/payload/geo/geoip.dat" "$BASE/geo/geoip.dat"
 # the chroot, so a copy must live there as well.
 cp -f "$BASE/geo/geosite.dat" "$BASE/rootfs/config/geosite.dat"
 cp -f "$BASE/geo/geoip.dat" "$BASE/rootfs/config/geoip.dat"
-chmod 755 "$BASE/bin/dae" "$BASE/bin/daepilotctl"
+chmod 755 "$BASE/bin/dae" "$BASE/bin/chaosctl"
 chmod 644 "$BASE/geo/geosite.dat" "$BASE/geo/geoip.dat" \
   "$BASE/rootfs/config/geosite.dat" "$BASE/rootfs/config/geoip.dat"
 chmod 700 "$BASE"
@@ -98,5 +98,5 @@ if command -v magiskpolicy >/dev/null 2>&1; then
 fi
 
 ui_print "— 数据面已安装；开机自启由 App 中的开关控制"
-ui_print "— 重启设备后打开 DaePilot 应用完成配置"
+ui_print "— 重启设备后打开 Chaos 应用完成配置"
 ui_print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

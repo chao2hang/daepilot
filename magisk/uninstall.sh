@@ -1,7 +1,7 @@
 #!/system/bin/sh
 
-BASE=/data/adb/daepilot
-CTL="$BASE/bin/daepilotctl"
+BASE=/data/adb/chaos
+CTL="$BASE/bin/chaosctl"
 
 if [ -x "$CTL" ]; then
   "$CTL" stop >/dev/null 2>&1
@@ -11,4 +11,4 @@ else
 fi
 
 rm -rf "$BASE"
-echo "DaePilot 数据面已停止并移除（App 内保存的订阅仍在应用私有目录）"
+echo "Chaos 数据面已停止并移除（App 内保存的订阅仍在应用私有目录）"

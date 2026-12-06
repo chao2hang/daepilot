@@ -1,6 +1,6 @@
-id=daepilot
-name=DaePilot
+id=chaos
+name=Chaos
 version=v0.1.11
 versionCode=12
-author=DaePilot contributors
+author=Chaos contributors
 description=dae eBPF 数据面 · chroot + watchdog · arm64 / root

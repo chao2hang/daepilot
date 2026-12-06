@@ -424,7 +424,7 @@ fun SettingsScreen(
                     leadingIcon = Icons.Outlined.FileUpload,
                     onClick = {
                         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                        exportLauncher.launch("chaospilot-backup-$stamp.json")
+                        exportLauncher.launch("chaos-backup-$stamp.json")
                     },
                     trailing = {
                         Icon(
@@ -503,14 +503,14 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    KeyValueRow("Chaos Pilot", "${BuildConfig.VERSION_NAME.substringBefore("-debug")} (${BuildConfig.VERSION_CODE})")
+                    KeyValueRow("Chaos", "${BuildConfig.VERSION_NAME.substringBefore("-debug")} (${BuildConfig.VERSION_CODE})")
                     KeyValueRow("dae", status.version ?: BuildConfig.DAE_VERSION)
                     KeyValueRow(
                         "模块",
                         moduleDrift?.let { "v${it.expected} · 已安装 ${it.installed}" }
                             ?: "v${BuildConfig.MODULE_VERSION}",
                     )
-                    KeyValueRow("数据面路径", "/data/adb/daepilot")
+                    KeyValueRow("数据面路径", "/data/adb/chaos")
                 }
                 RowDivider()
                 Text(
