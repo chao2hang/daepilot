@@ -1,11 +1,79 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Swallow-tail wing, kept inside the 66dp adaptive-icon safe zone. -->
+
+    <!-- Subtle refractive glass halo centered in the 66dp safe zone (radius 27dp) -->
     <path
-        android:fillColor="#FFF5F2E9"
-        android:pathData="M28,35 H52 L80,54 L52,73 H28 L58,54 Z" />
+        android:pathData="M54,27 A27,27 0 1,1 53.99,27 Z"
+        android:strokeWidth="1.1">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="32"
+                android:startY="28"
+                android:endX="76"
+                android:endY="80"
+                android:type="linear">
+                <item android:color="#2EFFFFFF" android:offset="0.0" />
+                <item android:color="#10BAE6FD" android:offset="0.55" />
+                <item android:color="#1A38BDF8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="34"
+                android:startY="30"
+                android:endX="74"
+                android:endY="78"
+                android:type="linear">
+                <item android:color="#CCFFFFFF" android:offset="0.0" />
+                <item android:color="#22FFFFFF" android:offset="0.5" />
+                <item android:color="#667DD3FC" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Lower-left refractive wing (ice-blue translucent glass facet) -->
+    <path android:pathData="M34,63 L74,47 L56,74 L48,61 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="36"
+                android:startY="60"
+                android:endX="72"
+                android:endY="50"
+                android:type="linear">
+                <item android:color="#B338BDF8" android:offset="0.0" />
+                <item android:color="#E67DD3FC" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper-main pilot wing (crystalline white-to-ice-blue glass facet) -->
+    <path
+        android:pathData="M32,52 L75,38 L52,65 L47,55 Z"
+        android:strokeWidth="0.6"
+        android:strokeColor="#99FFFFFF">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="32"
+                android:startY="40"
+                android:endX="74"
+                android:endY="62"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#EBF0F9FF" android:offset="0.6" />
+                <item android:color="#CCBAE6FD" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Center spine specular highlight -->
+    <path
+        android:pathData="M47,55 L74,39"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:strokeColor="#E6FFFFFF" />
 </vector>
