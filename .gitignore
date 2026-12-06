@@ -13,6 +13,8 @@ local.properties
 
 # Temporary and log files
 *.log
+.tmp-*.png
 dist/logs/
 dist/daepilot-module.zip
+dist/chaos-module.zip
 dist/site/dl/
