@@ -431,6 +431,14 @@ class DaeRepository(
         config.copy(rules = rules)
     }
 
+    /** Applies a drag-and-drop result: [orderedIds] wins, unknown ids keep their place at the end. */
+    suspend fun reorderRules(orderedIds: List<String>) = settingsStore.update { config ->
+        val byId = config.rules.associateBy { it.id }
+        val ordered = orderedIds.mapNotNull { byId[it] }
+        val seen = orderedIds.toSet()
+        config.copy(rules = ordered + config.rules.filterNot { it.id in seen })
+    }
+
     suspend fun duplicateRule(id: String) = settingsStore.update { config ->
         val index = config.rules.indexOfFirst { it.id == id }
         if (index < 0) return@update config

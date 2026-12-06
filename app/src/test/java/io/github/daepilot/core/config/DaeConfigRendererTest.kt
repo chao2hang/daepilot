@@ -538,4 +538,79 @@ class DaeConfigRendererTest {
         assertTrue(config.contains("hysteria2://pw@example.com:8443?sni=example.com#HY"))
         assertFalse(config.contains("'hy2://"))
     }
+
+    @Test
+    fun privateCustomRulesAreHoistedAboveThePrivateCatchAll() {
+        val rules = listOf(
+            RoutingRule("r1", "dip(8.8.8.8)", "proxy"),
+            RoutingRule("r2", "dip(10.91.3.0/24)", "proxy"),
+            RoutingRule("r3", "dip(172.16.2.0/24) && dport(443)", "proxy"),
+            RoutingRule("r4", "dip('192.168.1.5')", "block"),
+        )
+        val config = render(RenderSpec(nodes = listOf(hk), customRules = rules))
+        val catchAll = config.indexOf("dip(geoip:private) -> direct")
+        assertTrue(catchAll > 0)
+        // Order inside the hoisted block follows the user's list order.
+        assertTrue(config.indexOf("dip(10.91.3.0/24) -> proxy") < catchAll)
+        assertTrue(config.indexOf("dip(172.16.2.0/24) && dport(443) -> proxy") < catchAll)
+        assertTrue(config.indexOf("dip('192.168.1.5') -> block") < catchAll)
+        // Public destinations keep their place below the catch-all.
+        assertTrue(config.indexOf("dip(8.8.8.8) -> proxy") > catchAll)
+    }
+
+    @Test
+    fun domainAndPublicRulesStayBelowThePrivateCatchAll() {
+        val rules = listOf(
+            RoutingRule("r1", "domain(suffix: intranet.corp)", "proxy"),
+            RoutingRule("r2", "dip(geoip:cn)", "proxy"),
+            RoutingRule("r3", "dip(1.0.0.0/8)", "proxy"),
+            RoutingRule("r4", "dip(172.32.0.0/12)", "proxy"),
+            RoutingRule("r5", "dip(192.169.0.0/16)", "proxy"),
+            RoutingRule("r6", "dip(11.0.0.0/8)", "proxy"),
+        )
+        val config = render(RenderSpec(nodes = listOf(hk), customRules = rules))
+        val catchAll = config.indexOf("dip(geoip:private) -> direct")
+        assertTrue(config.indexOf("domain(suffix: intranet.corp) -> proxy") > catchAll)
+        assertTrue(config.indexOf("dip(geoip:cn) -> proxy") > catchAll)
+        // 1.0.0.0/8 is public; only 10/8 is private. The neighbours of the
+        // private blocks must stay below the catch-all too.
+        assertTrue(config.indexOf("dip(1.0.0.0/8) -> proxy") > catchAll)
+        assertTrue(config.indexOf("dip(172.32.0.0/12) -> proxy") > catchAll)
+        assertTrue(config.indexOf("dip(192.169.0.0/16) -> proxy") > catchAll)
+        assertTrue(config.indexOf("dip(11.0.0.0/8) -> proxy") > catchAll)
+    }
+
+    @Test
+    fun explicitPrivateGeoipRuleIsHoisted() {
+        val config = render(
+            RenderSpec(
+                nodes = listOf(hk),
+                customRules = listOf(RoutingRule("r1", "dip(geoip:private)", "proxy")),
+            ),
+        )
+        assertTrue(
+            config.indexOf("dip(geoip:private) -> proxy") <
+                config.indexOf("dip(geoip:private) -> direct"),
+        )
+    }
+
+    @Test
+    fun hoistedCustomRulesStayBelowNodeAndProbeBypassRules() {
+        val config = render(
+            RenderSpec(
+                nodes = listOf(hk),
+                customRules = listOf(RoutingRule("r1", "dip(10.0.0.0/8)", "proxy")),
+            ),
+        )
+        val hoisted = config.indexOf("dip(10.0.0.0/8) -> proxy")
+        assertTrue(config.indexOf("dip(1.2.3.4) && dport(443) -> must_direct") < hoisted)
+        assertTrue(config.indexOf("pname(netd") < hoisted)
+        assertTrue(config.indexOf("dip(224.0.0.0/3") < hoisted)
+        // The private catch-all still precedes the IPv6 block, so private IPv6
+        // keeps going direct instead of being blocked.
+        assertTrue(
+            config.indexOf("dip(geoip:private) -> direct") <
+                config.indexOf("ipversion(6) && !dip(geoip:cn) -> block"),
+        )
+    }
 }

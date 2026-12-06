@@ -952,6 +952,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         applyIfRunning()
     }
 
+    fun reorderRules(orderedIds: List<String>) = viewModelScope.launch {
+        repo.reorderRules(orderedIds)
+        applyIfRunning()
+    }
+
     fun duplicateRule(id: String) = viewModelScope.launch {
         repo.duplicateRule(id)
         notify("规则已复制")

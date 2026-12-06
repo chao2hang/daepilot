@@ -10,6 +10,7 @@ import io.github.daepilot.core.model.RoutingTemplate
 import io.github.daepilot.core.model.ShareEndpoint
 import io.github.daepilot.core.model.ShareLink
 import io.github.daepilot.core.model.daeKey
+import java.math.BigInteger
 import java.security.MessageDigest
 
 /**
@@ -382,11 +383,13 @@ object DaeConfigRenderer {
             RoutingTemplate.WHITELIST, RoutingTemplate.DIRECT -> "direct"
             else -> if (groups.isNotEmpty()) groups.first().name else "direct"
         }
+        val (privateRules, otherRules) = spec.customRules
+            .filter { it.enabled }
+            .partition { targetsPrivateDestination(it.expression) }
 
         append("routing {\n")
-        // Multicast/broadcast and private networks must never enter the proxy.
+        // Multicast/broadcast must never enter the proxy.
         append("  dip(224.0.0.0/3, 'ff00::/8') -> direct\n")
-        append("  dip(geoip:private) -> direct\n")
 
         if (spec.includeNodeBypassRules) {
             for (rule in buildNodeBypassRules(spec.nodes)) {
@@ -415,12 +418,20 @@ object DaeConfigRenderer {
             }
         }
 
+        // dae matches rules in order, so a custom rule that names a private
+        // destination can only ever win if it is emitted before the private
+        // catch-all. Those rules are hoisted here; every other custom rule
+        // keeps its place below the catch-all.
+        appendCustomRules(privateRules, validTargets, aliasTargets)
+        append("  dip(geoip:private) -> direct\n")
+
         // A cached AAAA or an app dialing a hardcoded IPv6 address would
         // otherwise be caught by a later Play/CN rule and sent to an IPv4-only
         // node, where the relay fails with "network is unreachable". Block IPv6
-        // before custom rules and before the Play proxy rules. In bypass-mainland
-        // mode CN IPv6 still falls through to `dip(geoip:cn) -> direct` below;
-        // the other templates have no CN direct path, so they block all IPv6.
+        // before the remaining custom rules and before the Play proxy rules. In
+        // bypass-mainland mode CN IPv6 still falls through to
+        // `dip(geoip:cn) -> direct` below; the other templates have no CN direct
+        // path, so they block all IPv6.
         if (spec.dns.blockIpv6) {
             if (spec.template == RoutingTemplate.BYPASS_MAINLAND) {
                 append("  ipversion(6) && !dip(geoip:cn) -> block\n")
@@ -429,17 +440,7 @@ object DaeConfigRenderer {
             }
         }
 
-        for (rule in spec.customRules.filter { it.enabled }) {
-            val expression = sanitizeRule(rule.expression) ?: continue
-            val requested = rule.outbound.trim()
-            val target = when {
-                requested in validTargets -> requested
-                else -> aliasTargets[requested]
-                    ?: aliasTargets[sanitizeIdentifier(requested)]
-                    ?: "direct"
-            }
-            append("  ").append(expression).append(" -> ").append(target).append('\n')
-        }
+        appendCustomRules(otherRules, validTargets, aliasTargets)
 
         when (spec.template) {
             RoutingTemplate.BYPASS_MAINLAND -> {
@@ -463,6 +464,124 @@ object DaeConfigRenderer {
 
         append("  fallback: ").append(fallback).append('\n')
         append("}\n")
+    }
+
+    private fun StringBuilder.appendCustomRules(
+        rules: List<RoutingRule>,
+        validTargets: Set<String>,
+        aliasTargets: Map<String, String>,
+    ) {
+        for (rule in rules) {
+            val expression = sanitizeRule(rule.expression) ?: continue
+            val requested = rule.outbound.trim()
+            val target = when {
+                requested in validTargets -> requested
+                else -> aliasTargets[requested]
+                    ?: aliasTargets[sanitizeIdentifier(requested)]
+                    ?: "direct"
+            }
+            append("  ").append(expression).append(" -> ").append(target).append('\n')
+        }
+    }
+
+    private val DIP_ARGS = Regex("""\bdip\s*\(([^()]*)\)""")
+
+    private data class Cidr(val address: BigInteger, val bits: Int, val totalBits: Int)
+
+    /** What `geoip:private` covers: RFC1918 plus loopback, link-local and CGNAT. */
+    private val PRIVATE_RANGES = listOf(
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "100.64.0.0/10",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+    ).mapNotNull { parseCidr(it) }
+
+    /**
+     * True when the rule names a destination inside `geoip:private`. Only
+     * `dip()` arguments can be decided statically; a domain rule may resolve
+     * anywhere, so it keeps its place below the private catch-all.
+     */
+    private fun targetsPrivateDestination(expression: String): Boolean {
+        for (match in DIP_ARGS.findAll(expression)) {
+            for (token in match.groupValues[1].split(',')) {
+                val value = token.trim().trim('\'', '"')
+                if (value.equals("geoip:private", ignoreCase = true)) return true
+                val cidr = parseCidr(value) ?: continue
+                if (PRIVATE_RANGES.any { overlaps(it, cidr) }) return true
+            }
+        }
+        return false
+    }
+
+    private fun overlaps(a: Cidr, b: Cidr): Boolean {
+        val bits = minOf(a.bits, b.bits)
+        // Both addresses keep full scale; shift them down to the shared prefix
+        // length before comparing.
+        return a.address.shiftRight(a.totalBits - bits) == b.address.shiftRight(b.totalBits - bits)
+    }
+
+    private fun parseCidr(token: String): Cidr? {
+        val raw = token.trim().trim('\'', '"')
+        if (raw.isEmpty()) return null
+        val slash = raw.indexOf('/')
+        val host = if (slash < 0) raw else raw.substring(0, slash)
+        val ipv6 = host.contains(':')
+        val address = (if (ipv6) parseIpv6(host) else parseIpv4(host)) ?: return null
+        val totalBits = if (ipv6) 128 else 32
+        val prefix = if (slash < 0) {
+            totalBits
+        } else {
+            raw.substring(slash + 1).trim().toIntOrNull() ?: return null
+        }
+        if (prefix !in 0..totalBits) return null
+        val hostBits = totalBits - prefix
+        return Cidr(address.shiftRight(hostBits).shiftLeft(hostBits), prefix, totalBits)
+    }
+
+    private fun parseIpv4(host: String): BigInteger? {
+        val parts = host.split('.')
+        if (parts.size != 4) return null
+        var value = BigInteger.ZERO
+        for (part in parts) {
+            val group = part.toIntOrNull() ?: return null
+            if (group !in 0..255) return null
+            value = value.shiftLeft(8).or(BigInteger.valueOf(group.toLong()))
+        }
+        return value
+    }
+
+    private fun parseIpv6(host: String): BigInteger? {
+        if (host.isEmpty() || host.contains('%') || host.contains('.')) return null
+        val marker = host.indexOf("::")
+        if (marker != host.lastIndexOf("::")) return null
+        val head: List<String>
+        val tail: List<String>
+        if (marker < 0) {
+            head = host.split(':')
+            tail = emptyList()
+        } else {
+            head = host.substring(0, marker).split(':').filter { it.isNotEmpty() }
+            tail = host.substring(marker + 2).split(':').filter { it.isNotEmpty() }
+        }
+        if (marker < 0) {
+            if (head.size != 8) return null
+        } else if (head.size + tail.size > 7) {
+            return null
+        }
+        val groups = if (marker < 0) head else head + List(8 - head.size - tail.size) { "0" } + tail
+        var value = BigInteger.ZERO
+        for (group in groups) {
+            if (group.isEmpty() || group.length > 4) return null
+            val parsed = group.toIntOrNull(16) ?: return null
+            if (parsed !in 0..0xffff) return null
+            value = value.shiftLeft(16).or(BigInteger.valueOf(parsed.toLong()))
+        }
+        return value
     }
 
     /**

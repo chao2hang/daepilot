@@ -1,6 +1,13 @@
 package io.github.daepilot.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +30,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
@@ -32,6 +37,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Language
@@ -65,14 +71,21 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -82,6 +95,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import io.github.daepilot.core.config.DaeConfigValidator
 import io.github.daepilot.core.config.DnsUpstreamBuilder
 import io.github.daepilot.core.config.DomainMatch
@@ -108,6 +122,7 @@ import io.github.daepilot.ui.components.ScreenEdge
 import io.github.daepilot.ui.components.ScreenHeader
 import io.github.daepilot.ui.components.GroupEditorSheet
 import io.github.daepilot.ui.components.SectionCard
+import kotlinx.coroutines.launch
 
 private data class OutboundOption(
     val value: String,
@@ -307,6 +322,7 @@ fun RoutingScreen(
         item {
             SectionCard(
                 title = "自定义规则",
+                subtitle = "从上到下依次匹配，命中第一条即生效；长按右侧手柄拖动排序",
                 action = {
                     IconButton(onClick = {
                         ruleEditorId = null
@@ -341,23 +357,20 @@ fun RoutingScreen(
                             Text("添加规则")
                         }
                     }
-                }
-                snapshot.rules.forEachIndexed { index, rule ->
-                    if (index > 0) RowDivider()
-                    RuleRow(
-                        rule = rule,
-                        outboundText = describeOutbound(rule.outbound, customGroups, snapshot),
-                        canMoveUp = index > 0,
-                        canMoveDown = index < snapshot.rules.lastIndex,
-                        onToggle = { viewModel.setRuleEnabled(rule.id, it) },
-                        onMoveUp = { viewModel.moveRule(rule.id, -1) },
-                        onMoveDown = { viewModel.moveRule(rule.id, 1) },
-                        onDuplicate = { viewModel.duplicateRule(rule.id) },
-                        onEdit = {
-                            ruleEditorId = rule.id
+                } else {
+                    ReorderableRuleList(
+                        rules = snapshot.rules,
+                        outboundText = { rule ->
+                            describeOutbound(rule.outbound, customGroups, snapshot)
+                        },
+                        onToggle = { id, enabled -> viewModel.setRuleEnabled(id, enabled) },
+                        onDuplicate = { id -> viewModel.duplicateRule(id) },
+                        onEdit = { id ->
+                            ruleEditorId = id
                             showRuleEditor = true
                         },
-                        onDelete = { deleteRule = rule },
+                        onDelete = { rule -> deleteRule = rule },
+                        onCommit = { orderedIds -> viewModel.reorderRules(orderedIds) },
                     )
                 }
             }
@@ -579,15 +592,135 @@ private fun TemplateRow(
     }
 }
 
+/**
+ * Custom rules with a drag handle on every row. dae walks the rules top-down and stops at
+ * the first hit, so the on-screen order is the priority order. Rows live in a plain
+ * Column (not lazy items), so the gesture is hand-rolled on the handle: the dragged row
+ * follows the finger, neighbours swap slots underneath it and the new order is committed
+ * exactly once, when the row is dropped.
+ */
+@Composable
+private fun ReorderableRuleList(
+    rules: List<RoutingRule>,
+    outboundText: (RoutingRule) -> String,
+    onToggle: (String, Boolean) -> Unit,
+    onDuplicate: (String) -> Unit,
+    onEdit: (String) -> Unit,
+    onDelete: (RoutingRule) -> Unit,
+    onCommit: (List<String>) -> Unit,
+) {
+    var order by remember { mutableStateOf(rules) }
+    var dragStart by remember { mutableStateOf(rules) }
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    // Row heights in px, read only from the gesture so they need no snapshot state.
+    val heights = remember { mutableMapOf<String, Float>() }
+    val slides = remember { mutableMapOf<String, Animatable<Float, AnimationVector1D>>() }
+    val scope = rememberCoroutineScope()
+
+    // Follow the persisted order whenever it changes, but never while a row is in the air.
+    LaunchedEffect(rules) {
+        if (draggingId == null) order = rules
+    }
+
+    /** Moves [id] by [delta] px and swaps it with a neighbour once it passes half of it. */
+    fun moveDragged(id: String, delta: Float) {
+        dragOffset += delta
+        var index = order.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val draggedHeight = heights[id] ?: 0f
+        while (true) {
+            val downwards = dragOffset > 0f
+            val target = if (downwards) index + 1 else index - 1
+            if (target !in order.indices) return
+            val neighbour = order[target]
+            val neighbourHeight = heights[neighbour.id] ?: 0f
+            val travelled = if (downwards) dragOffset else -dragOffset
+            if (neighbourHeight <= 0f || travelled <= neighbourHeight / 2f) return
+            val next = order.toMutableList()
+            next.add(target, next.removeAt(index))
+            order = next
+            // The dragged row now sits in the neighbour's slot, so keep it under the finger.
+            dragOffset += if (downwards) -neighbourHeight else neighbourHeight
+            index = target
+            // The neighbour jumped a whole row; slide it from where it was to its new slot.
+            scope.launch {
+                val slide = slides.getOrPut(neighbour.id) { Animatable(0f) }
+                slide.snapTo(if (downwards) draggedHeight else -draggedHeight)
+                slide.animateTo(
+                    0f,
+                    spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )
+            }
+        }
+    }
+
+    order.forEachIndexed { index, rule ->
+        // key() keeps each row's identity (and its running drag gesture) when rows swap.
+        key(rule.id) {
+            if (index > 0) RowDivider()
+            val dragging = draggingId == rule.id
+            val slide = remember(rule.id) { slides.getOrPut(rule.id) { Animatable(0f) } }
+            val lift by animateFloatAsState(if (dragging) 1f else 0f, label = "ruleLift")
+            val plate = RoundedCornerShape(12.dp)
+            RuleRow(
+                rule = rule,
+                outboundText = outboundText(rule),
+                rowModifier = Modifier
+                    .fillMaxWidth()
+                    .zIndex(if (dragging) 1f else 0f)
+                    .onGloballyPositioned { heights[rule.id] = it.size.height.toFloat() }
+                    .graphicsLayer {
+                        translationY = if (dragging) dragOffset else slide.value
+                        val scale = 1f + 0.02f * lift
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .shadow(elevation = 12.dp * lift, shape = plate, clip = false)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = lift), plate),
+                handleModifier = Modifier.pointerInput(rule.id) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                            dragStart = order
+                            draggingId = rule.id
+                            dragOffset = 0f
+                        },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            moveDragged(rule.id, amount.y)
+                        },
+                        onDragEnd = {
+                            val orderedIds = order.map { it.id }
+                            draggingId = null
+                            dragOffset = 0f
+                            if (orderedIds != dragStart.map { it.id }) onCommit(orderedIds)
+                        },
+                        onDragCancel = {
+                            draggingId = null
+                            dragOffset = 0f
+                            order = dragStart
+                        },
+                    )
+                },
+                onToggle = { onToggle(rule.id, it) },
+                onDuplicate = { onDuplicate(rule.id) },
+                onEdit = { onEdit(rule.id) },
+                onDelete = { onDelete(rule) },
+            )
+        }
+    }
+}
+
 @Composable
 private fun RuleRow(
     rule: RoutingRule,
     outboundText: String,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
+    rowModifier: Modifier = Modifier,
+    handleModifier: Modifier = Modifier,
     onToggle: (Boolean) -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
     onDuplicate: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -595,7 +728,7 @@ private fun RuleRow(
     var menuOpen by remember { mutableStateOf(false) }
     val parsed = remember(rule.expression) { RuleBuilder.parse(rule.expression) }
     val title = remember(rule.expression) { RuleBuilder.describe(rule.expression) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = rowModifier, verticalAlignment = Alignment.CenterVertically) {
         Switch(checked = rule.enabled, onCheckedChange = onToggle)
         Column(
             modifier = Modifier
@@ -634,24 +767,6 @@ private fun RuleRow(
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(
-                    text = { Text("上移") },
-                    leadingIcon = { Icon(Icons.Outlined.ArrowUpward, null) },
-                    enabled = canMoveUp,
-                    onClick = {
-                        menuOpen = false
-                        onMoveUp()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("下移") },
-                    leadingIcon = { Icon(Icons.Outlined.ArrowDownward, null) },
-                    enabled = canMoveDown,
-                    onClick = {
-                        menuOpen = false
-                        onMoveDown()
-                    },
-                )
-                DropdownMenuItem(
                     text = { Text("复制规则") },
                     leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
                     onClick = {
@@ -675,6 +790,17 @@ private fun RuleRow(
                     },
                 )
             }
+        }
+        Box(
+            modifier = handleModifier.size(width = 40.dp, height = 48.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.DragHandle,
+                contentDescription = "长按拖动排序",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
