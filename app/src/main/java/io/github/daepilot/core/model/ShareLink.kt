@@ -252,6 +252,12 @@ object ShareLink {
      * self-signed certificates would otherwise break every proxied TLS dial
      * (including DoH), and opening it globally would weaken unrelated nodes.
      */
+    /** Link types [withInsecureTls] can relax; checked before offering the override. */
+    fun supportsInsecureTls(link: String): Boolean = when (scheme(link.trim())) {
+        "vmess", "vless", "trojan", "hysteria2", "hy2", "anytls", "tuic" -> true
+        else -> false
+    }
+
     fun withInsecureTls(link: String): String {
         val trimmed = link.trim()
         return when (scheme(trimmed)) {

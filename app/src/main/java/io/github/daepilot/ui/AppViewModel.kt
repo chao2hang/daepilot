@@ -13,6 +13,7 @@ import io.github.daepilot.DaePilotApp
 import io.github.daepilot.core.config.ConfigRedactor
 import io.github.daepilot.core.config.DaeConfigRenderer
 import io.github.daepilot.core.config.SpeedTestPlan
+import io.github.daepilot.core.log.CertErrors
 import io.github.daepilot.core.log.LogAlertParser
 import io.github.daepilot.core.log.LogAlerts
 import io.github.daepilot.core.model.AppSettings
@@ -38,6 +39,7 @@ import io.github.daepilot.core.model.RoutingTemplate
 import io.github.daepilot.data.ImportResult
 import io.github.daepilot.data.SubscriptionPreview
 import io.github.daepilot.core.root.ActionResult
+import io.github.daepilot.core.root.CompatibilityChecker
 import io.github.daepilot.core.root.RootRequestResult
 import io.github.daepilot.data.net.LogUploadRequest
 import io.github.daepilot.data.net.LogUploader
@@ -110,6 +112,34 @@ data class BandwidthState(
     val proxied: Boolean = false,
 )
 
+/** Installed module version differs from the one packaged into this APK. */
+data class ModuleDrift(val installed: String?, val expected: String)
+
+enum class RepairStepStatus { OK, WARN, FAILED, SKIPPED }
+
+data class RepairStep(
+    val label: String,
+    val status: RepairStepStatus,
+    val detail: String = "",
+)
+
+data class RepairState(
+    val running: Boolean = false,
+    val steps: List<RepairStep> = emptyList(),
+    val needsReboot: Boolean = false,
+)
+
+/**
+ * A failed switch whose cause is a node certificate. QUIC nodes cannot be
+ * probed over TCP, so the app asks before relaxing trust instead of guessing.
+ */
+data class CertFixRequest(
+    val target: String,
+    val expiredAt: String?,
+    val nodeIds: List<String>,
+    val switched: Boolean,
+)
+
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as DaePilotApp).container
     private val repo = container.repository
@@ -162,6 +192,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _bandwidth = MutableStateFlow(BandwidthState())
     val bandwidth: StateFlow<BandwidthState> = _bandwidth.asStateFlow()
     private var bandwidthJob: Job? = null
+
+    private val _repair = MutableStateFlow(RepairState())
+    val repair: StateFlow<RepairState> = _repair.asStateFlow()
+    private val _moduleDrift = MutableStateFlow<ModuleDrift?>(null)
+    val moduleDrift: StateFlow<ModuleDrift?> = _moduleDrift.asStateFlow()
+    private var moduleChecked = false
+    private val _certFix = MutableStateFlow<CertFixRequest?>(null)
+    val certFix: StateFlow<CertFixRequest?> = _certFix.asStateFlow()
 
     private val messageChannel = Channel<UiMessage>(Channel.BUFFERED)
     val messages = messageChannel.receiveAsFlow()
@@ -295,6 +333,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     daemon.syncBypassUids(packages)
                 }
             }
+            if (!moduleChecked && container.root.hasRootShell()) {
+                moduleChecked = true
+                refreshModuleDrift()
+            }
             // The container drops this read when another one is already in
             // flight, so waiters can never pile up on the root shell.
             container.refreshStatus()
@@ -317,6 +359,175 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 CompatibilityReport(rootAvailable = false, note = it.message ?: "诊断失败")
             }
         }
+    }
+
+    private suspend fun refreshModuleDrift() {
+        val installed = runCatching { daemon.installedModuleVersion() }.getOrNull()
+        val expected = BuildConfig.MODULE_VERSION
+        _moduleDrift.value = when {
+            installed == null -> null
+            moduleVersionKey(installed) == moduleVersionKey(expected) -> null
+            else -> ModuleDrift(installed, expected)
+        }
+    }
+
+    private fun moduleVersionKey(raw: String): String = raw.trim().removePrefix("v").removePrefix("V")
+
+    /**
+     * Repairs the on-device environment in place: root session, module version,
+     * rendered config, bypass marks, stale runtime state, then a full daemon
+     * restart. Every step is reported so a failure that needs manual work (kernel,
+     * BTF, conflicting proxy) is still visible instead of hidden behind "完成".
+     */
+    fun repairEnvironment() = viewModelScope.launch {
+        if (_repair.value.running) return@launch
+        _repair.value = RepairState(running = true)
+        val steps = mutableListOf<RepairStep>()
+        var needsReboot = false
+        fun record(step: RepairStep) {
+            steps += step
+            _repair.value = RepairState(running = true, steps = steps.toList())
+        }
+        try {
+            if (!container.root.hasRootShell() && !requestRootInternal(installModule = false)) {
+                record(RepairStep("Root 权限", RepairStepStatus.FAILED, "未获得 root 权限"))
+                return@launch
+            }
+            record(RepairStep("Root 权限", RepairStepStatus.OK))
+
+            val installed = runCatching { daemon.installedModuleVersion() }.getOrNull()
+            val moduleInstalled = runCatching { daemon.isModuleInstalled() }.getOrDefault(false)
+            if (!moduleInstalled || installed == null ||
+                moduleVersionKey(installed) != moduleVersionKey(BuildConfig.MODULE_VERSION)
+            ) {
+                val installation = runCatching { daemon.installBundledModule() }
+                    .getOrElse { ActionResult(false, it.message ?: "模块安装失败") }
+                record(
+                    RepairStep(
+                        if (moduleInstalled) "更新模块" else "安装模块",
+                        if (installation.ok) RepairStepStatus.OK else RepairStepStatus.FAILED,
+                        installation.message,
+                    ),
+                )
+                if (!installation.ok) return@launch
+                needsReboot = true
+                delay(500)
+            } else {
+                record(RepairStep("模块版本", RepairStepStatus.OK, installed))
+            }
+
+            val applied = runCatching {
+                daemon.applyConfig(repo.render(repo.snapshotNow()), reload = false)
+            }.getOrElse { ActionResult(false, it.message ?: "配置下发失败") }
+            record(
+                RepairStep(
+                    "下发配置",
+                    if (applied.ok) RepairStepStatus.OK else RepairStepStatus.FAILED,
+                    applied.message,
+                ),
+            )
+            if (!applied.ok) return@launch
+
+            val snapshot = repo.snapshotNow()
+            val bypass = runCatching { daemon.syncBypassUids(snapshot.settings.bypassPackages) }
+                .getOrElse { ActionResult(false, it.message ?: "分应用标记失败") }
+            record(
+                RepairStep(
+                    "分应用标记",
+                    if (bypass.ok) RepairStepStatus.OK else RepairStepStatus.WARN,
+                    bypass.message,
+                ),
+            )
+
+            val stale = runCatching { daemon.clearStaleState() }
+                .getOrElse { ActionResult(false, it.message ?: "清理失败") }
+            record(
+                RepairStep(
+                    "清理残留",
+                    if (stale.ok) RepairStepStatus.OK else RepairStepStatus.WARN,
+                    stale.message,
+                ),
+            )
+
+            val live = runCatching { daemon.status() }.getOrNull()
+            if (live?.running == true || live?.desiredRunning == true) {
+                val restarted = runCatching { daemon.restart() }
+                    .getOrElse { ActionResult(false, it.message ?: "重启失败") }
+                record(
+                    RepairStep(
+                        "重启数据面",
+                        if (restarted.ok) RepairStepStatus.OK else RepairStepStatus.FAILED,
+                        restarted.message,
+                    ),
+                )
+            } else {
+                record(RepairStep("重启数据面", RepairStepStatus.SKIPPED, "代理未启用，保持停止"))
+            }
+
+            val report = runCatching { daemon.diagnose() }.getOrNull()
+            if (report != null) {
+                _compatibility.value = report
+                record(environmentStep(report))
+            }
+        } finally {
+            if (steps.none { it.label == "Root 权限" }) {
+                steps.add(0, RepairStep("Root 权限", RepairStepStatus.FAILED, "未获得 root 权限"))
+            }
+            _repair.value = RepairState(running = false, steps = steps, needsReboot = needsReboot)
+            refreshModuleDrift()
+            refreshStatus()
+        }
+    }
+
+    private fun environmentStep(report: CompatibilityReport): RepairStep {
+        val issues = buildList {
+            if (!report.kernelOk) add("内核 ${report.kernelRelease} 低于要求")
+            if (!report.btfPresent) add("缺少 BTF")
+            if (!report.cgroup2Mounted) add("未挂载 cgroup2")
+            if (!report.memoryOk) add("可用内存不足 ${CompatibilityChecker.MIN_MEMORY_MB} MB")
+            if (report.pnameRouting == false) add("pname 分流不可用，已用 DSCP 兜底")
+            report.conflicts.forEach(::add)
+        }
+        return if (issues.isEmpty()) {
+            RepairStep("环境检查", RepairStepStatus.OK, "内核、BTF、cgroup2 与内存均正常")
+        } else {
+            RepairStep("环境检查", RepairStepStatus.WARN, issues.joinToString("；"))
+        }
+    }
+
+    fun dismissRepair() {
+        _repair.value = RepairState()
+    }
+
+    fun dismissCertFix() {
+        _certFix.value = null
+    }
+
+    fun applyCertSkipAndRetry() = viewModelScope.launch {
+        val request = _certFix.value ?: return@launch
+        _certFix.value = null
+        switchMutex.withLock {
+            request.nodeIds.forEach { repo.setNodeSkipCertVerify(it, true) }
+            val applied = runCatching {
+                daemon.applyConfig(repo.render(repo.snapshotNow()), reload = true)
+            }.getOrElse { ActionResult(false, it.message ?: "配置下发失败") }
+            if (!applied.ok) {
+                notify("无法应用跳过校验配置：${applied.message}")
+                return@withLock
+            }
+        }
+        notify("已对节点启用跳过证书校验，正在重连")
+        _connection.value = _connection.value.copy(
+            phase = ConnectionPhase.VERIFYING,
+            target = request.target,
+            detail = "已跳过证书校验，正在验证出口",
+        )
+        verifyConnection(
+            request.target,
+            announce = true,
+            switched = request.switched,
+            allowCertFix = false,
+        )
     }
 
     fun toggleProxy(enable: Boolean) = viewModelScope.launch {
@@ -506,6 +717,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             verifyJob?.cancel()
             verifyToken++
+            _certFix.value = null
             _connection.value = ConnectionState(
                 phase = ConnectionPhase.APPLYING,
                 target = label,
@@ -613,6 +825,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             if (probe?.reachable == true) {
+                _certFix.value = null
                 val state = _connection.value.copy(
                     phase = ConnectionPhase.CONNECTED,
                     target = target,
@@ -627,17 +840,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 notify("节点证书无法校验，已自动启用跳过校验，正在重连")
                 verifyConnection(target, announce, switched, allowCertFix = false)
             } else {
+                // The TCP probe above cannot see QUIC nodes (HY2/TUIC). dae's own
+                // log still names the certificate failure, so offer the override
+                // instead of reporting the node as dead.
+                val request = if (allowCertFix && token == verifyToken) {
+                    detectCertFailure(target, switched)
+                } else {
+                    null
+                }
+                _certFix.value = request
                 _connection.value = _connection.value.copy(
                     phase = ConnectionPhase.FAILED,
                     target = target,
                     exit = null,
                     checkedAt = System.currentTimeMillis(),
-                    detail = failure,
+                    detail = request?.let(::certFailureDetail) ?: failure,
                 )
                 if (announce) {
                     notify(
-                        if (switched) "切换到 $target 后连接失败：$failure"
-                        else "出口探测失败：$failure",
+                        when {
+                            request != null -> "节点证书无法校验，可跳过校验后重连"
+                            switched -> "切换到 $target 后连接失败：$failure"
+                            else -> "出口探测失败：$failure"
+                        },
                     )
                 }
             }
@@ -702,6 +927,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    /**
+     * Finds the certificate failure behind a dead switch from dae's own log.
+     * A QUIC node never answers a TCP TLS probe, so this is the only signal that
+     * tells "certificate expired" apart from "node unreachable".
+     */
+    private suspend fun detectCertFailure(target: String, switched: Boolean): CertFixRequest? {
+        val tail = runCatching { daemon.readLog(600) }.getOrNull() ?: return null
+        val error = CertErrors.detect(tail) ?: return null
+        val candidates = selectionNodes(repo.snapshotNow())
+            .filter { !it.skipCertVerify && ShareLink.supportsInsecureTls(it.link) }
+        if (candidates.isEmpty()) return null
+        return CertFixRequest(target, error.expiredAt, candidates.map { it.id }, switched)
+    }
+
+    private fun certFailureDetail(request: CertFixRequest): String {
+        val expired = Format.rfc3339(request.expiredAt)
+        return if (expired != null) {
+            "节点证书于 $expired 过期，可在节点页跳过校验"
+        } else {
+            "节点证书无法校验（自签名或名称不匹配），可跳过校验"
+        }
+    }
+
     /** Nodes dae is currently sending traffic through. */
     private fun selectionNodes(snapshot: AppSnapshot): List<Node> {
         val byId = snapshot.nodes.associateBy { it.id }
@@ -725,6 +973,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         verifyJob?.cancel()
         verifyJob = null
         verifyToken++
+        _certFix.value = null
         _connection.value = ConnectionState(phase = ConnectionPhase.STOPPED)
     }
 

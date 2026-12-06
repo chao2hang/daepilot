@@ -13,7 +13,7 @@ class AccentPaletteTest {
     @Test
     fun `light accents stay readable`() {
         presets.forEach { choice ->
-            val scheme = accentScheme(choice.hue, dark = false)
+            val scheme = accentScheme(choice.hue, dark = false, monochrome = choice.isMonochrome)
             assertContrast(choice.id, "primary", scheme.primary, scheme.onPrimary, 4.5)
             assertContrast(
                 choice.id,
@@ -38,7 +38,7 @@ class AccentPaletteTest {
     @Test
     fun `dark accents stay readable`() {
         presets.forEach { choice ->
-            val scheme = accentScheme(choice.hue, dark = true)
+            val scheme = accentScheme(choice.hue, dark = true, monochrome = choice.isMonochrome)
             assertContrast(choice.id, "primary", scheme.primary, scheme.onPrimary, 4.5)
             assertContrast(
                 choice.id,
@@ -63,10 +63,10 @@ class AccentPaletteTest {
     @Test
     fun `every preset builds a glass palette in both modes`() {
         presets.forEach { choice ->
-            val light = accentScheme(choice.hue, dark = false)
-            val dark = accentScheme(choice.hue, dark = true)
-            assertFalse(glassPalette(light, dark = false).isDark)
-            assertTrue(glassPalette(dark, dark = true).isDark)
+            val light = accentScheme(choice.hue, dark = false, monochrome = choice.isMonochrome)
+            val dark = accentScheme(choice.hue, dark = true, monochrome = choice.isMonochrome)
+            assertFalse(glassPalette(light, dark = false, monochrome = choice.isMonochrome).isDark)
+            assertTrue(glassPalette(dark, dark = true, monochrome = choice.isMonochrome).isDark)
         }
     }
 

@@ -21,14 +21,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +45,7 @@ import io.github.daepilot.core.model.ConnectionPhase
 import io.github.daepilot.core.model.ConnectionState
 import io.github.daepilot.ui.Format
 import io.github.daepilot.ui.theme.LocalDaeGlassPalette
+import io.github.daepilot.ui.theme.LocalHazeState
 
 val ScreenEdge = 20.dp
 val ScreenBottom = 132.dp
@@ -496,30 +498,52 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(message) },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onConfirm()
-                    onDismiss()
-                },
-                enabled = confirmEnabled,
+    Dialog(onDismissRequest = onDismiss) {
+        CompositionLocalProvider(LocalHazeState provides null) {
+            GlassSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = DaeGlassCardShape,
+            contentPadding = PaddingValues(22.dp),
+            spacing = 12.dp,
+            elevation = 20.dp,
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    confirmLabel,
-                    color = if (destructive) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.primary
+                TextButton(onClick = onDismiss) { Text("取消") }
+                Spacer(Modifier.width(6.dp))
+                TextButton(
+                    onClick = {
+                        onConfirm()
+                        onDismiss()
                     },
-                )
+                    enabled = confirmEnabled,
+                ) {
+                    Text(
+                        confirmLabel,
+                        color = if (destructive) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
+        }
+        }
+    }
 }

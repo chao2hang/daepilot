@@ -2,6 +2,7 @@ package io.github.daepilot.ui.screens
 
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
@@ -108,6 +110,8 @@ fun SettingsScreen(
     var showUploadConfirm by remember { mutableStateOf(false) }
     var showAccentSheet by remember { mutableStateOf(false) }
     val rootState by viewModel.rootState.collectAsStateWithLifecycle()
+    val moduleDrift by viewModel.moduleDrift.collectAsStateWithLifecycle()
+    val repair by viewModel.repair.collectAsStateWithLifecycle()
     val upload by viewModel.logUpload.collectAsStateWithLifecycle()
     val alerts by viewModel.logAlerts.collectAsStateWithLifecycle()
 
@@ -266,12 +270,44 @@ fun SettingsScreen(
                     current = effectiveAccent(snapshot.settings.accentColor),
                     onClick = { showAccentSheet = true },
                 )
+                RowDivider()
+                SwitchRow(
+                    title = "液态玻璃模糊",
+                    description = "实时背景模糊与边缘折射效果，关闭可省电",
+                    checked = snapshot.settings.liquidBlur,
+                    onCheckedChange = { enabled ->
+                        viewModel.updateSettings { it.copy(liquidBlur = enabled) }
+                    },
+                )
             }
         }
 
         item { GroupLabel("维护") }
         item {
             ListGroup {
+                ListRow(
+                    title = "一键修复环境",
+                    description = moduleDrift?.let {
+                        "模块 ${it.installed} 与 App 内置 v${it.expected} 不一致"
+                    } ?: "重装模块、重下发配置并重启数据面",
+                    leadingIcon = Icons.Outlined.Build,
+                    onClick = viewModel::repairEnvironment,
+                    trailing = {
+                        if (repair.running) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                )
+                RowDivider()
                 ListRow(
                     title = "运行诊断",
                     description = "网络 · DNS · 内核",
@@ -386,7 +422,11 @@ fun SettingsScreen(
                 ) {
                     KeyValueRow("DaePilot", "${BuildConfig.VERSION_NAME.substringBefore("-debug")} (${BuildConfig.VERSION_CODE})")
                     KeyValueRow("dae", status.version ?: BuildConfig.DAE_VERSION)
-                    KeyValueRow("模块", BuildConfig.MODULE_VERSION)
+                    KeyValueRow(
+                        "模块",
+                        moduleDrift?.let { "v${it.expected} · 已安装 ${it.installed}" }
+                            ?: "v${BuildConfig.MODULE_VERSION}",
+                    )
                     KeyValueRow("数据面路径", "/data/adb/daepilot")
                 }
                 RowDivider()
@@ -408,6 +448,10 @@ fun SettingsScreen(
             onRun = viewModel::diagnose,
             onDismiss = { showDiagnostics = false },
             alerts = alerts,
+            onRepair = {
+                showDiagnostics = false
+                viewModel.repairEnvironment()
+            },
         )
     }
 
@@ -585,30 +629,38 @@ private fun ThemeModeControl(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalDaeGlassPalette.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .selectableGroup()
-            .clip(RoundedCornerShape(13.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(CircleShape)
+            .background(palette.nestedFill)
             .border(
                 0.75.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
-                RoundedCornerShape(13.dp),
+                Brush.linearGradient(
+                    listOf(
+                        palette.borderTop.copy(alpha = palette.borderTop.alpha * 0.45f),
+                        palette.borderMid.copy(alpha = 0.04f),
+                        palette.borderBottom.copy(alpha = palette.borderBottom.alpha * 0.45f),
+                    ),
+                ),
+                CircleShape,
             )
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         themeModes.forEach { (value, label) ->
             val active = value == selected
-            val background by animateColorAsState(
-                targetValue = if (active) {
-                    MaterialTheme.colorScheme.surfaceBright
-                } else {
-                    Color.Transparent
-                },
+            val topAlpha by animateFloatAsState(
+                targetValue = if (active) (if (palette.isDark) 0.16f else 0.85f) else 0f,
                 animationSpec = tween(180),
-                label = "themeModeBackground",
+                label = "themeModeTop",
+            )
+            val bottomAlpha by animateFloatAsState(
+                targetValue = if (active) (if (palette.isDark) 0.07f else 0.55f) else 0f,
+                animationSpec = tween(180),
+                label = "themeModeBottom",
             )
             val foreground by animateColorAsState(
                 targetValue = if (active) {
@@ -622,9 +674,29 @@ private fun ThemeModeControl(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 44.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(background)
+                    .heightIn(min = 38.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = topAlpha),
+                                Color.White.copy(alpha = bottomAlpha),
+                            ),
+                        ),
+                    )
+                    .then(
+                        if (active) {
+                            Modifier.border(
+                                0.75.dp,
+                                Brush.linearGradient(
+                                    listOf(palette.borderTop, palette.borderMid, palette.borderBottom),
+                                ),
+                                CircleShape,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
                     .selectable(
                         selected = active,
                         role = Role.RadioButton,
@@ -735,7 +807,7 @@ private fun AccentColorSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 AccentChoice.entries.filterNot { it.isSystem }.forEach { choice ->
                     AccentOption(
@@ -814,7 +886,9 @@ private fun AccentOption(
                     .background(SolidColor(choice.swatch))
                     .border(
                         0.75.dp,
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                        MaterialTheme.colorScheme.onSurface.copy(
+                            alpha = if (choice.isMonochrome) 0.24f else 0.10f,
+                        ),
                         CircleShape,
                     ),
             )

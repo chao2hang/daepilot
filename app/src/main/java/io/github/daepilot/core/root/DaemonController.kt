@@ -87,6 +87,35 @@ class DaemonController(
     suspend fun enableBootStart(): ActionResult = runCtl("enable")
     suspend fun disableBootStart(): ActionResult = runCtl("disable")
 
+    /** `version=` from the installed module.prop, or null when the file is unreadable. */
+    suspend fun installedModuleVersion(): String? = withContext(Dispatchers.IO) {
+        if (!root.isRootAvailable()) return@withContext null
+        root.runLenient(
+            "sed -n 's/^version=//p' ${DaePaths.MODULE_PROP} 2>/dev/null | head -n 1",
+            timeoutMs = 10_000,
+        ).out.trim().lineSequence().firstOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    /** Full data-plane restart: purges TC/BPF state, re-adds marks, restarts the watchdog. */
+    suspend fun restart(): ActionResult = runCtl("restart", timeoutMs = 150_000)
+
+    /**
+     * Removes runtime markers that survive a restart and would otherwise keep the
+     * repaired state degraded (the hotspot LAN cooldown is the noticeable one).
+     */
+    suspend fun clearStaleState(): ActionResult = withContext(Dispatchers.IO) {
+        controlled {
+            if (!root.isRootAvailable()) return@controlled ActionResult(false, "未获得 root 权限")
+            val result = root.run("rm -f ${DaePaths.RUN}/lan.failed 2>&1", timeoutMs = 10_000)
+            ActionResult(
+                result.ok,
+                if (result.ok) "已清理热点失败冷却等残留状态" else {
+                    result.out.ifBlank { result.err }.trim().ifBlank { "清理残留状态失败" }
+                },
+            )
+        }
+    }
+
     /** The configuration currently deployed on the device, or null when unknown. */
     suspend fun readDeployedConfig(): String? = withContext(Dispatchers.IO) {
         if (!root.isRootAvailable()) return@withContext null

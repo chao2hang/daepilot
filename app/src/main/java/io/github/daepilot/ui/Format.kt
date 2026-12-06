@@ -7,6 +7,7 @@ import java.util.Locale
 
 object Format {
     private val dateTime = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.getDefault())
+    private val certTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
 
     fun bytes(value: Long): String {
         if (value <= 0) return "0 B"
@@ -41,6 +42,14 @@ object Format {
         return dateTime.format(
             Instant.ofEpochSecond(epochSeconds).atZone(ZoneId.systemDefault()),
         )
+    }
+
+    /** RFC3339 instant from a Go x509 message, rendered in the device timezone. */
+    fun rfc3339(value: String?): String? {
+        if (value.isNullOrBlank()) return null
+        return runCatching {
+            certTime.format(Instant.parse(value).atZone(ZoneId.systemDefault()))
+        }.getOrNull()
     }
 
     fun memory(kb: Long): String = if (kb <= 0) "—" else bytes(kb * 1024)

@@ -1,5 +1,6 @@
 package io.github.daepilot.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -34,8 +35,11 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
@@ -54,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,8 +94,11 @@ import io.github.daepilot.ui.components.DaeGlassHeroShape
 import io.github.daepilot.ui.components.GlassAction
 import io.github.daepilot.ui.components.GlassIconButton
 import io.github.daepilot.ui.components.GlassSurface
+import io.github.daepilot.ui.components.GlassTier
+import io.github.daepilot.ui.components.ModuleDriftCard
 import io.github.daepilot.ui.components.ScreenBottom
 import io.github.daepilot.ui.components.ScreenEdge
+import io.github.daepilot.ui.components.liquidGlassLens
 import io.github.daepilot.ui.theme.LocalDaeGlassPalette
 import kotlinx.coroutines.delay
 
@@ -106,7 +114,10 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
 ) {
     var showDiagnostics by remember { mutableStateOf(false) }
+    var dismissedAlertSignature by rememberSaveable { mutableStateOf(-1) }
     val rootState by viewModel.rootState.collectAsStateWithLifecycle()
+    val moduleDrift by viewModel.moduleDrift.collectAsStateWithLifecycle()
+    val repair by viewModel.repair.collectAsStateWithLifecycle()
     val probes by viewModel.siteProbes.collectAsStateWithLifecycle()
     val bandwidth by viewModel.bandwidth.collectAsStateWithLifecycle()
     val alerts by viewModel.logAlerts.collectAsStateWithLifecycle()
@@ -170,11 +181,28 @@ fun HomeScreen(
             )
         }
         item {
+            // A module left behind by an APK update or an OTA breaks features
+            // silently; repair is one tap away instead of buried in settings.
+            moduleDrift?.takeIf { status.mode != "module-missing" }?.let { drift ->
+                ModuleDriftCard(
+                    installed = drift.installed,
+                    expected = drift.expected,
+                    repairing = repair.running,
+                    onRepair = viewModel::repairEnvironment,
+                )
+            }
+        }
+        item {
             // Anomalies outrank telemetry, and the action row sits above them: the
             // floating dock already owns the bottom of the screen, so anything
             // actionable has to be reachable without scrolling for it.
-            if (alerts.hasEntries) {
-                AlertsCard(alerts = alerts, onOpenLogs = onOpenLogs)
+            val alertSignature = alerts.total * 1000 + alerts.ipv6Retries + alerts.certificateFailures
+            if (alerts.hasEntries && dismissedAlertSignature != alertSignature) {
+                AlertsCard(
+                    alerts = alerts,
+                    onOpenLogs = onOpenLogs,
+                    onDismiss = { dismissedAlertSignature = alertSignature },
+                )
             }
         }
         item {
@@ -188,7 +216,6 @@ fun HomeScreen(
                 },
             )
         }
-        item { ResourceCard(status) }
         item {
             SiteCard(
                 probes = probes,
@@ -216,6 +243,10 @@ fun HomeScreen(
             onRun = viewModel::diagnose,
             onDismiss = { showDiagnostics = false },
             alerts = alerts,
+            onRepair = {
+                showDiagnostics = false
+                viewModel.repairEnvironment()
+            },
         )
     }
 }
@@ -316,6 +347,7 @@ private fun HeroCard(
         shape = DaeGlassHeroShape,
         contentPadding = PaddingValues(20.dp),
         spacing = 16.dp,
+        tier = GlassTier.Hero,
         onClick = onOpenNodes,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -394,6 +426,7 @@ private fun HeroCard(
                     onRefresh = onRefreshExit,
                     embedded = true,
                 )
+                HeroTelemetryStrip(status = status)
             }
         }
     }
@@ -446,16 +479,6 @@ private fun PowerOrb(
     onToggle: () -> Unit,
 ) {
     val palette = LocalDaeGlassPalette.current
-    val transition = rememberInfiniteTransition(label = "powerBreath")
-    val breath by transition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "powerBreathValue",
-    )
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -463,7 +486,11 @@ private fun PowerOrb(
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 780f),
         label = "powerScale",
     )
-    val glowAlpha = if (running) 0.55f + 0.35f * breath else 0f
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (running) (if (pressed) 0.92f else 0.72f) else 0f,
+        animationSpec = tween(420),
+        label = "powerGlow",
+    )
     val outerSize = if (compact) 68.dp else 88.dp
     val innerSize = if (compact) 54.dp else 64.dp
     val iconSize = if (compact) 22.dp else 26.dp
@@ -521,9 +548,20 @@ private fun PowerOrb(
                     ambientColor = palette.glow,
                     spotColor = palette.glow,
                 )
+                .liquidGlassLens(cornerRadius = innerSize / 2, refraction = 4.dp, rimStrength = 0.28f)
                 .clip(CircleShape)
                 .background(fill)
-                .border(1.dp, edgeColor, CircleShape)
+                .border(
+                    1.dp,
+                    Brush.linearGradient(
+                        listOf(
+                            edgeColor,
+                            edgeColor.copy(alpha = 0.12f),
+                            edgeColor.copy(alpha = 0.45f),
+                        ),
+                    ),
+                    CircleShape,
+                )
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
@@ -657,13 +695,12 @@ private fun ResourceStat(
     tone: Color,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalDaeGlassPalette.current
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Brush.verticalGradient(listOf(palette.glassTop, palette.glassBottom)))
-            .border(1.dp, palette.borderBottom, RoundedCornerShape(16.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+    GlassSurface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        spacing = 0.dp,
+        tier = GlassTier.Nested,
     ) {
         Text(
             label,
@@ -694,25 +731,89 @@ private fun ResourceStat(
 }
 
 @Composable
+private fun HeroTelemetryStrip(status: DaemonStatus) {
+    val palette = LocalDaeGlassPalette.current
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(status.running) {
+        while (status.running) {
+            now = System.currentTimeMillis()
+            delay(15_000)
+        }
+    }
+    val uptimeSeconds = if (status.running && status.startedAt > 0) {
+        ((now - status.startedAt) / 1000).coerceAtLeast(0)
+    } else {
+        0L
+    }
+    val cpu = Format.percent(status.cpuPercent)
+    val rss = if (status.rssKb > 0) Format.memory(status.rssKb) else "—"
+    val uptime = if (status.startedAt > 0) compactUptime(uptimeSeconds) else "—"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.nestedFill)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HeroStatChip("CPU", cpu)
+        HeroStatChip("内存", rss)
+        HeroStatChip("时长", uptime)
+    }
+}
+
+@Composable
+private fun HeroStatChip(label: String, value: String) {
+    val palette = LocalDaeGlassPalette.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(palette.success),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            "$label $value",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun SiteCard(
     probes: SiteProbeState,
     running: Boolean,
     onTest: (String) -> Unit,
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val total = DomainTargets.home.size
+    val okCount = DomainTargets.home.count { probes.results[it.host]?.reachable == true }
+    val testedCount = DomainTargets.home.count { probes.results[it.host] != null }
+    val summaryText = when {
+        !running -> "代理未启用 · 点按展开可测直连"
+        testedCount > 0 -> "$okCount/$total 可达 · 点按${if (expanded) "收起" else "展开详情"}"
+        else -> "每 2 分钟自动刷新 · 点按展开"
+    }
+
     GlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 15.dp),
-        spacing = 9.dp,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        spacing = 10.dp,
+        onClick = { expanded = !expanded },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     "站点连通",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    if (running) "每 2 分钟自动刷新 · 点按图标单独测试" else "代理未启用 · 点击图标可测直连",
+                    summaryText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -724,37 +825,52 @@ private fun SiteCard(
                     Format.relativeTime(probes.lastRunAt),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 6.dp),
                 )
             }
+            Icon(
+                if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (expanded) "收起" else "展开",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
         }
-        DomainTargets.home.chunked(4).forEach { rowTargets ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                rowTargets.forEach { target ->
-                    SiteTile(
-                        target = target,
-                        result = probes.results[target.host],
-                        testing = probes.testing.contains(target.host),
-                        onClick = { onTest(target.host) },
-                        modifier = Modifier.weight(1f),
+        AnimatedVisibility(visible = expanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                DomainTargets.home.chunked(4).forEach { rowTargets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        rowTargets.forEach { target ->
+                            SiteTile(
+                                target = target,
+                                result = probes.results[target.host],
+                                testing = probes.testing.contains(target.host),
+                                onClick = { onTest(target.host) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+                if (!running) {
+                    Text(
+                        "启用代理后再测，才能确认节点是否真正连通。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-        }
-        if (!running) {
-            Text(
-                "启用代理后再测，才能确认节点是否真正连通。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
 
 @Composable
-private fun AlertsCard(alerts: LogAlerts, onOpenLogs: () -> Unit) {
+private fun AlertsCard(
+    alerts: LogAlerts,
+    onOpenLogs: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val palette = LocalDaeGlassPalette.current
     GlassSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -785,12 +901,20 @@ private fun AlertsCard(alerts: LogAlerts, onOpenLogs: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Icon(
-                Icons.AutoMirrored.Outlined.Article,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Outlined.Close,
+                    contentDescription = "忽略告警",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
         if (alerts.dnsUpstreamFailures > 0) {
             val hosts = alerts.failingUpstreams
@@ -813,18 +937,23 @@ private fun AlertsCard(alerts: LogAlerts, onOpenLogs: () -> Unit) {
             )
         }
         if (alerts.certificateFailures > 0) {
+            val expiredAt = Format.rfc3339(alerts.certificateExpiredAt)
             AlertRow(
-                label = "节点证书校验失败",
+                label = if (alerts.expiredCertificates > 0) "节点证书已过期" else "节点证书校验失败",
                 count = alerts.certificateFailures,
-                detail = "DoH 证书链不受信任，检查节点时间与证书",
-                tone = palette.warning,
+                detail = when {
+                    expiredAt != null -> "证书已于 $expiredAt 过期，可在节点页跳过校验"
+                    alerts.expiredCertificates > 0 -> "证书不在有效期内，可在节点页跳过校验"
+                    else -> "自签名或名称不匹配，可在节点页跳过校验"
+                },
+                tone = MaterialTheme.colorScheme.error,
             )
         }
         if (alerts.datapathAnomalies > 0) {
             AlertRow(
                 label = "数据面异常",
                 count = alerts.datapathAnomalies,
-                detail = "连接路由元数据冲突",
+                detail = "同一连接的重传已合并计数",
                 tone = MaterialTheme.colorScheme.error,
             )
         }

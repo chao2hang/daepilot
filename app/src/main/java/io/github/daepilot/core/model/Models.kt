@@ -248,6 +248,8 @@ data class CompatibilityReport(
     val memoryOk: Boolean = false,
     val rootAvailable: Boolean = false,
     val moduleInstalled: Boolean = false,
+    /** `version=` from the installed module.prop; null when unreadable. */
+    val moduleVersion: String? = null,
     val daeBinaryPresent: Boolean = false,
     val daeVersion: String? = null,
     val conflicts: List<String> = emptyList(),
@@ -272,7 +274,8 @@ data class AppSettings(
     val subscriptionAutoUpdate: Boolean = true,
     val allowMeteredUpdates: Boolean = true,
     val themeMode: String = "system",
-    val accentColor: String = "forest",
+    val accentColor: String = "glacier",
+    val liquidBlur: Boolean = true,
     val dayNightLogLimit: Int = 2000,
 )
 

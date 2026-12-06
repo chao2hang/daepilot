@@ -39,6 +39,23 @@ fun RootSetupCard(
 }
 
 @Composable
+fun ModuleDriftCard(
+    installed: String?,
+    expected: String,
+    repairing: Boolean,
+    onRepair: () -> Unit,
+) {
+    SetupNotice(
+        title = "模块需要更新",
+        body = "已安装 ${installed ?: "未知"} · App 内置 v$expected",
+        error = null,
+        actionLabel = if (repairing) "修复中" else "修复",
+        loading = repairing,
+        onAction = onRepair,
+    )
+}
+
+@Composable
 fun ModuleSetupCard(
     installing: Boolean,
     onInstall: () -> Unit,

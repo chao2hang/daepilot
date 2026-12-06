@@ -20,6 +20,12 @@ class LogAlertParserTest {
         " WARN DNS forward to upstream failed error=Get \"https://node.example/dns-query\": " +
             "tls: failed to verify certificate: x509: certificate signed by unknown authority " +
             "upstream=https://node.example/dns-query"
+    private val expiredCertificate =
+        " WARN DNS ingress fast path failed; sending SERVFAIL response dst=10.0.0.1:53 " +
+            "error=Get \"https://1.1.1.1:443/dns-query?dns=AAAB\": connect error: CRYPTO_ERROR 0x12a (local): " +
+            "tls: failed to verify certificate: x509: certificate has expired or is not yet valid: " +
+            "current time 2026-11-22T09:40:19+08:00 is after 2026-11-21T13:01:42Z " +
+            "question=[{Name:www.google.com. Qtype:1 Qclass:1}] src=10.0.0.1:35783"
 
     @Test
     fun emptyInputHasNoAlerts() {
@@ -48,10 +54,29 @@ class LogAlertParserTest {
         assertEquals(2, alerts.dnsUpstreamFailures)
         assertEquals(1, alerts.udpQueueDrops)
         assertEquals(1, alerts.datapathAnomalies)
-        assertEquals(3, alerts.ipv6Retries)
+        // The three IPv6 lines share one flow tuple: retransmits fold into one row.
+        assertEquals(1, alerts.ipv6Retries)
         assertEquals(0, alerts.certificateFailures)
         assertEquals(4, alerts.total)
         assertTrue(alerts.hasEntries)
+    }
+
+    @Test
+    fun ingressFastPathFailuresAreCounted() {
+        val alerts = LogAlertParser.parse(listOf(expiredCertificate, expiredCertificate))
+        assertEquals(2, alerts.dnsUpstreamFailures)
+        assertEquals(2, alerts.certificateFailures)
+        assertEquals(2, alerts.expiredCertificates)
+        assertEquals("2026-11-21T13:01:42Z", alerts.certificateExpiredAt)
+        assertTrue(alerts.hasEntries)
+    }
+
+    @Test
+    fun distinctRetransmittingFlowsAreCountedSeparately() {
+        val other = anomaly.replace("50656", "50658")
+        val alerts = LogAlertParser.parse(listOf(anomaly, anomaly, other))
+        assertEquals(2, alerts.ipv6Retries)
+        assertEquals(0, alerts.datapathAnomalies)
     }
 
     @Test

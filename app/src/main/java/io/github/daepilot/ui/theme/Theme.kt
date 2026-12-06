@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import dev.chrisbanes.haze.HazeState
 
 enum class AmbientMode { Running, Setup, Idle }
 
@@ -32,7 +33,9 @@ data class DaeGlassPalette(
     val ambientDeep: Color,
     val glassTop: Color,
     val glassBottom: Color,
+    val nestedFill: Color,
     val borderTop: Color,
+    val borderMid: Color,
     val borderBottom: Color,
     val innerHighlight: Color,
     val shadow: Color,
@@ -46,6 +49,12 @@ data class DaeGlassPalette(
 val LocalDaeGlassPalette = staticCompositionLocalOf {
     glassPalette(accentScheme(AccentChoice.FOREST.hue, dark = false), dark = false)
 }
+
+/** Shared backdrop blur state seeded by [MainActivity] when liquid blur is enabled. */
+val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
+
+/** Whether real-time backdrop blur & AGSL lens refraction are enabled. */
+val LocalLiquidBlurEnabled = staticCompositionLocalOf { true }
 
 @Composable
 fun DaePilotTheme(
@@ -74,8 +83,12 @@ fun DaePilotTheme(
         accent.isSystem -> systemHue ?: AccentChoice.FOREST.hue
         else -> accent.hue
     }
-    val colorScheme = remember(hue, dark) { accentScheme(hue, dark) }
-    val palette = remember(colorScheme, dark) { glassPalette(colorScheme, dark) }
+    val colorScheme = remember(hue, dark, accent) {
+        accentScheme(hue, dark, monochrome = accent.isMonochrome)
+    }
+    val palette = remember(colorScheme, dark, accent) {
+        glassPalette(colorScheme, dark, monochrome = accent.isMonochrome)
+    }
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {

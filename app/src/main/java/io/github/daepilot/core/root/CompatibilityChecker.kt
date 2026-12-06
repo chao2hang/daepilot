@@ -30,6 +30,7 @@ class CompatibilityChecker(private val root: RootShell) {
             echo "MEMAVAIL=${'$'}(awk '/MemAvailable/ {print int(${'$'}2/1024)}' /proc/meminfo)"
             echo "SELINUX=${'$'}(getenforce 2>/dev/null || echo Unknown)"
             if [ -f ${DaePaths.MODULE_PROP} ]; then echo "MODULE=1"; else echo "MODULE=0"; fi
+            echo "MODVER=${'$'}(sed -n 's/^version=//p' ${DaePaths.MODULE_PROP} 2>/dev/null | head -n 1)"
             if [ -x ${DaePaths.DAE} ]; then echo "DAEBIN=1"; else echo "DAEBIN=0"; fi
             echo "DAEVER=${'$'}(${DaePaths.DAE} --version 2>/dev/null | head -n 1)"
             # Whether pname routing actually attached, per the daemon's own log: a
@@ -85,6 +86,7 @@ class CompatibilityChecker(private val root: RootShell) {
             memoryOk = memMb >= MIN_MEMORY_MB,
             rootAvailable = true,
             moduleInstalled = values["MODULE"] == "1",
+            moduleVersion = values["MODVER"]?.trim()?.takeIf { it.isNotEmpty() },
             daeBinaryPresent = values["DAEBIN"] == "1",
             daeVersion = values["DAEVER"]?.takeIf { it.isNotBlank() && it != "null" },
             conflicts = conflicts,

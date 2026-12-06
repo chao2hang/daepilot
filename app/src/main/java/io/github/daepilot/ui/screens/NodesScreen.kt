@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.BottomSheetDefaults
@@ -97,6 +98,7 @@ fun NodesScreen(
     viewModel: AppViewModel,
     snapshot: AppSnapshot,
     busy: Boolean,
+    onOpenSubscriptions: () -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<String?>(null) }
@@ -194,6 +196,13 @@ fun NodesScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.padding(end = 8.dp).size(18.dp),
                                 strokeWidth = 2.dp,
+                            )
+                        }
+                        IconButton(onClick = onOpenSubscriptions) {
+                            Icon(
+                                Icons.Outlined.Subscriptions,
+                                contentDescription = "订阅管理",
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                         Box {
@@ -664,6 +673,7 @@ private fun NodeRow(
         contentPadding = PaddingValues(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         spacing = 0.dp,
         elevation = 6.dp,
+        blur = false,
         tone = if (marked) MaterialTheme.colorScheme.primary else null,
         onClick = when {
             selectionMode -> onToggleGroupSelect
@@ -936,6 +946,7 @@ private fun GroupCard(
         contentPadding = PaddingValues(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         spacing = 0.dp,
         elevation = 6.dp,
+        blur = false,
         tone = if (isDefault) MaterialTheme.colorScheme.primary else null,
         onClick = if (empty) null else onClick,
     ) {

@@ -67,7 +67,16 @@ if [ -z "$BB" ] && command -v busybox >/dev/null 2>&1; then
   BB="$(command -v busybox)"
 fi
 
-say() { echo "$*"; }
+say() {
+  if [ "${DAEPILOT_WATCH:-0}" = "1" ]; then
+    case "$*" in
+      \[[0-9][0-9][0-9][0-9]-*) echo "$*" ;;
+      *) echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" ;;
+    esac
+  else
+    echo "$*"
+  fi
+}
 fail() { echo "$*" >&2; set_error "$*"; return 1; }
 
 set_error() {
@@ -1736,6 +1745,7 @@ wan_restart_threshold() {
 }
 
 watch_loop() {
+  DAEPILOT_WATCH=1
   mkdir -p "$RUN" 2>/dev/null
   # mkdir is atomic and works across mount namespaces, unlike the pid file plus
   # ps scan alone: several start/boot paths could pass the scan concurrently

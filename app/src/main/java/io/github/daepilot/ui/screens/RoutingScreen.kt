@@ -1,30 +1,43 @@
 package io.github.daepilot.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -81,11 +94,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -122,13 +142,21 @@ import io.github.daepilot.ui.components.ScreenEdge
 import io.github.daepilot.ui.components.ScreenHeader
 import io.github.daepilot.ui.components.GroupEditorSheet
 import io.github.daepilot.ui.components.SectionCard
+import io.github.daepilot.ui.theme.LocalDaeGlassPalette
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 private data class OutboundOption(
     val value: String,
     val label: String,
     val section: String,
 )
+
+private enum class RoutingTab(val label: String) {
+    RULES("规则"),
+    GROUPS("分组"),
+    DNS("DNS 与配置"),
+}
 
 private enum class DnsField { DOMESTIC, FOREIGN }
 
@@ -248,6 +276,8 @@ fun RoutingScreen(
         }
     }
 
+    var routingTab by rememberSaveable { mutableStateOf(RoutingTab.RULES) }
+
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(
@@ -274,6 +304,14 @@ fun RoutingScreen(
         }
 
         item {
+            RoutingSegmentedControl(
+                selected = routingTab,
+                onSelect = { routingTab = it },
+            )
+        }
+
+        if (routingTab == RoutingTab.RULES) {
+        item {
             // Primary flows sit above the fold so none of them starts with a scroll.
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -291,16 +329,13 @@ fun RoutingScreen(
                 GlassAction(
                     icon = Icons.Outlined.Dns,
                     label = "DNS 上游",
-                    onClick = { dnsEditor = DnsField.DOMESTIC },
+                    onClick = { routingTab = RoutingTab.DNS },
                     modifier = Modifier.weight(1f),
                 )
                 GlassAction(
                     icon = Icons.Outlined.Layers,
                     label = "出口分组",
-                    onClick = {
-                        editingGroup = null
-                        showGroupEditor = true
-                    },
+                    onClick = { routingTab = RoutingTab.GROUPS },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -375,7 +410,9 @@ fun RoutingScreen(
                 }
             }
         }
+        }
 
+        if (routingTab == RoutingTab.GROUPS) {
         item {
             SectionCard(
                 title = "自定义分组",
@@ -416,7 +453,9 @@ fun RoutingScreen(
                 }
             }
         }
+        }
 
+        if (routingTab == RoutingTab.DNS) {
         item {
             SectionCard(title = "DNS") {
                 DnsUpstreamRow(
@@ -486,6 +525,7 @@ fun RoutingScreen(
                     ) { Text("热重载") }
                 }
             }
+        }
         }
     }
 
@@ -613,40 +653,45 @@ private fun ReorderableRuleList(
     var dragStart by remember { mutableStateOf(rules) }
     var draggingId by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
-    // Row heights in px, read only from the gesture so they need no snapshot state.
-    val heights = remember { mutableMapOf<String, Float>() }
+    // Slot tops in the parent, read only from the gesture so they need no snapshot state.
+    val tops = remember { mutableMapOf<String, Float>() }
     val slides = remember { mutableMapOf<String, Animatable<Float, AnimationVector1D>>() }
     val scope = rememberCoroutineScope()
+    val palette = LocalDaeGlassPalette.current
 
     // Follow the persisted order whenever it changes, but never while a row is in the air.
     LaunchedEffect(rules) {
         if (draggingId == null) order = rules
     }
 
-    /** Moves [id] by [delta] px and swaps it with a neighbour once it passes half of it. */
+    /** Moves [id] by [delta] px and swaps it with a neighbour once it passes half a slot. */
     fun moveDragged(id: String, delta: Float) {
         dragOffset += delta
         var index = order.indexOfFirst { it.id == id }
         if (index < 0) return
-        val draggedHeight = heights[id] ?: 0f
+        var draggedTop = tops[id] ?: return
         while (true) {
             val downwards = dragOffset > 0f
             val target = if (downwards) index + 1 else index - 1
             if (target !in order.indices) return
             val neighbour = order[target]
-            val neighbourHeight = heights[neighbour.id] ?: 0f
+            val neighbourTop = tops[neighbour.id] ?: return
+            // Rows live in a spaced column, so a slot is taller than the row inside it.
+            val pitch = abs(neighbourTop - draggedTop)
+            if (pitch <= 0f) return
             val travelled = if (downwards) dragOffset else -dragOffset
-            if (neighbourHeight <= 0f || travelled <= neighbourHeight / 2f) return
+            if (travelled <= pitch / 2f) return
             val next = order.toMutableList()
             next.add(target, next.removeAt(index))
             order = next
             // The dragged row now sits in the neighbour's slot, so keep it under the finger.
-            dragOffset += if (downwards) -neighbourHeight else neighbourHeight
+            dragOffset += if (downwards) -pitch else pitch
+            draggedTop = neighbourTop
             index = target
-            // The neighbour jumped a whole row; slide it from where it was to its new slot.
+            // The neighbour jumped a whole slot; slide it from where it was to its new slot.
             scope.launch {
                 val slide = slides.getOrPut(neighbour.id) { Animatable(0f) }
-                slide.snapTo(if (downwards) draggedHeight else -draggedHeight)
+                slide.snapTo(if (downwards) pitch else -pitch)
                 slide.animateTo(
                     0f,
                     spring(
@@ -661,55 +706,101 @@ private fun ReorderableRuleList(
     order.forEachIndexed { index, rule ->
         // key() keeps each row's identity (and its running drag gesture) when rows swap.
         key(rule.id) {
-            if (index > 0) RowDivider()
             val dragging = draggingId == rule.id
             val slide = remember(rule.id) { slides.getOrPut(rule.id) { Animatable(0f) } }
             val lift by animateFloatAsState(if (dragging) 1f else 0f, label = "ruleLift")
             val plate = RoundedCornerShape(12.dp)
-            RuleRow(
-                rule = rule,
-                outboundText = outboundText(rule),
-                rowModifier = Modifier
+            var handleCoords by remember(rule.id) { mutableStateOf<LayoutCoordinates?>(null) }
+
+            // Measure slot position on a non-translated container so translationY never
+            // corrupts slot tops or pitch calculations mid-drag.
+            Column(
+                modifier = Modifier
                     .fillMaxWidth()
                     .zIndex(if (dragging) 1f else 0f)
-                    .onGloballyPositioned { heights[rule.id] = it.size.height.toFloat() }
-                    .graphicsLayer {
-                        translationY = if (dragging) dragOffset else slide.value
-                        val scale = 1f + 0.02f * lift
-                        scaleX = scale
-                        scaleY = scale
-                    }
-                    .shadow(elevation = 12.dp * lift, shape = plate, clip = false)
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = lift), plate),
-                handleModifier = Modifier.pointerInput(rule.id) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = {
-                            dragStart = order
-                            draggingId = rule.id
-                            dragOffset = 0f
+                    .onGloballyPositioned { tops[rule.id] = it.positionInParent().y },
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (index > 0) RowDivider()
+                }
+                RuleRow(
+                    rule = rule,
+                    outboundText = outboundText(rule),
+                    rowModifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            translationY = if (dragging) dragOffset else slide.value
+                            val scale = 1f + 0.02f * lift
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .shadow(elevation = 12.dp * lift, shape = plate, clip = false)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    palette.baseTop.copy(alpha = lift),
+                                    palette.baseBottom.copy(alpha = lift),
+                                ),
+                            ),
+                            plate,
+                        )
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    palette.glassTop.copy(alpha = palette.glassTop.alpha * 1.4f * lift),
+                                    palette.glassBottom.copy(alpha = palette.glassBottom.alpha * 1.4f * lift),
+                                ),
+                            ),
+                            plate,
+                        )
+                        .border(1.dp, palette.borderTop.copy(alpha = palette.borderTop.alpha * lift), plate),
+                    handleModifier = Modifier
+                        .onGloballyPositioned { handleCoords = it }
+                        .pointerInput(rule.id) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                // Nothing is consumed while waiting, so a quick flick still scrolls the page.
+                                if (awaitLongPressOrCancellation(down.id) == null) return@awaitEachGesture
+                                dragStart = order
+                                draggingId = rule.id
+                                dragOffset = 0f
+                                var lastWindowY = handleCoords?.localToWindow(down.position)?.y
+                                while (true) {
+                                    val change = awaitPointerEvent(PointerEventPass.Initial)
+                                        .changes
+                                        .firstOrNull { it.id == down.id }
+                                    if (change == null) {
+                                        draggingId = null
+                                        dragOffset = 0f
+                                        order = dragStart
+                                        return@awaitEachGesture
+                                    }
+                                    // Consumed before the page sees it, so the list cannot scroll mid-drag.
+                                    change.consume()
+                                    if (!change.pressed) break
+                                    val currentWindowY = handleCoords?.localToWindow(change.position)?.y
+                                    val delta = if (currentWindowY != null && lastWindowY != null) {
+                                        currentWindowY - lastWindowY
+                                    } else {
+                                        change.position.y - change.previousPosition.y
+                                    }
+                                    if (currentWindowY != null) {
+                                        lastWindowY = currentWindowY
+                                    }
+                                    moveDragged(rule.id, delta)
+                                }
+                                val orderedIds = order.map { it.id }
+                                draggingId = null
+                                dragOffset = 0f
+                                if (orderedIds != dragStart.map { it.id }) onCommit(orderedIds)
+                            }
                         },
-                        onDrag = { change, amount ->
-                            change.consume()
-                            moveDragged(rule.id, amount.y)
-                        },
-                        onDragEnd = {
-                            val orderedIds = order.map { it.id }
-                            draggingId = null
-                            dragOffset = 0f
-                            if (orderedIds != dragStart.map { it.id }) onCommit(orderedIds)
-                        },
-                        onDragCancel = {
-                            draggingId = null
-                            dragOffset = 0f
-                            order = dragStart
-                        },
-                    )
-                },
-                onToggle = { onToggle(rule.id, it) },
-                onDuplicate = { onDuplicate(rule.id) },
-                onEdit = { onEdit(rule.id) },
-                onDelete = { onDelete(rule) },
-            )
+                    onToggle = { onToggle(rule.id, it) },
+                    onDuplicate = { onDuplicate(rule.id) },
+                    onEdit = { onEdit(rule.id) },
+                    onDelete = { onDelete(rule) },
+                )
+            }
         }
     }
 }
@@ -1624,4 +1715,86 @@ private fun ConfigPreviewDialog(config: String, onDismiss: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
+}
+
+@Composable
+private fun RoutingSegmentedControl(
+    selected: RoutingTab,
+    onSelect: (RoutingTab) -> Unit,
+) {
+    val palette = LocalDaeGlassPalette.current
+    val tabs = RoutingTab.entries
+    val selectedIndex = tabs.indexOf(selected).coerceAtLeast(0)
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(CircleShape)
+            .background(palette.nestedFill)
+            .border(
+                1.dp,
+                Brush.linearGradient(listOf(palette.borderTop, palette.borderMid, palette.borderBottom)),
+                CircleShape,
+            )
+            .padding(4.dp),
+    ) {
+        val segmentWidth = maxWidth / tabs.size
+        val pillOffset by animateDpAsState(
+            targetValue = segmentWidth * selectedIndex,
+            animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
+            label = "routingSegmentOffset",
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = pillOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (palette.isDark) 0.16f else 0.85f),
+                            Color.White.copy(alpha = if (palette.isDark) 0.07f else 0.55f),
+                        ),
+                    ),
+                )
+                .border(
+                    0.75.dp,
+                    Brush.linearGradient(listOf(palette.borderTop, palette.borderMid, palette.borderBottom)),
+                    CircleShape,
+                ),
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            tabs.forEach { tab ->
+                val isSelected = tab == selected
+                val textColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = tween(180),
+                    label = "routingSegmentText",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onSelect(tab) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = textColor,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
 }

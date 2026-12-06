@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -26,12 +28,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import io.github.daepilot.BuildConfig
 import io.github.daepilot.core.log.LogAlerts
 import io.github.daepilot.core.model.CompatibilityReport
 import io.github.daepilot.core.model.DaemonStatus
+import io.github.daepilot.ui.Format
+import io.github.daepilot.ui.RepairState
+import io.github.daepilot.ui.RepairStep
+import io.github.daepilot.ui.RepairStepStatus
 import io.github.daepilot.ui.theme.LocalDaeGlassPalette
 
 @Composable
@@ -42,6 +50,7 @@ fun DiagnosticsDialog(
     onRun: () -> Unit,
     onDismiss: () -> Unit,
     alerts: LogAlerts? = null,
+    onRepair: (() -> Unit)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -76,10 +85,18 @@ fun DiagnosticsDialog(
                         Text("尚未运行兼容性检查。检查需要 root 权限。")
                     } else {
                         CheckRow("Root 权限", report.rootAvailable, if (report.rootAvailable) "已授权" else "未授权")
+                        val moduleDrift = report.moduleInstalled &&
+                            report.moduleVersion != null &&
+                            report.moduleVersion.trim().removePrefix("v") !=
+                            BuildConfig.MODULE_VERSION.trim().removePrefix("v")
                         CheckRow(
                             "Magisk 模块",
-                            report.moduleInstalled,
-                            if (report.moduleInstalled) "已安装" else "未安装",
+                            report.moduleInstalled && !moduleDrift,
+                            when {
+                                !report.moduleInstalled -> "未安装"
+                                moduleDrift -> "已安装 ${report.moduleVersion}，App 内置 v${BuildConfig.MODULE_VERSION}"
+                                else -> "已安装 ${report.moduleVersion ?: ""}".trim()
+                            },
                         )
                         CheckRow(
                             "dae 二进制",
@@ -155,12 +172,104 @@ fun DiagnosticsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onRun) { Text("重新检查") }
+            Row {
+                onRepair?.let { repair ->
+                    TextButton(onClick = repair) { Text("一键修复") }
+                }
+                TextButton(onClick = onRun) { Text("重新检查") }
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("关闭") }
         },
     )
+}
+
+@Composable
+fun RepairDialog(
+    state: RepairState,
+    onDismiss: () -> Unit,
+) {
+    if (!state.running && state.steps.isEmpty()) return
+    AlertDialog(
+        onDismissRequest = { if (!state.running) onDismiss() },
+        title = { Text(if (state.running) "正在修复环境" else "环境修复完成") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                if (state.running) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text(
+                            "正在检查模块、重下发配置并重启数据面…",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(start = 10.dp),
+                        )
+                    }
+                }
+                state.steps.forEach { step -> RepairRow(step) }
+                if (state.needsReboot) {
+                    Text(
+                        "模块已更新，建议重启设备让开机服务也切换到新版本。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalDaeGlassPalette.current.warning,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, enabled = !state.running) {
+                Text(if (state.running) "修复中" else "完成")
+            }
+        },
+    )
+}
+
+@Composable
+private fun RepairRow(step: RepairStep) {
+    val palette = LocalDaeGlassPalette.current
+    val color = when (step.status) {
+        RepairStepStatus.OK -> palette.success
+        RepairStepStatus.WARN -> palette.warning
+        RepairStepStatus.FAILED -> MaterialTheme.colorScheme.error
+        RepairStepStatus.SKIPPED -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val label = when (step.status) {
+        RepairStepStatus.OK -> "完成"
+        RepairStepStatus.WARN -> "需处理"
+        RepairStepStatus.FAILED -> "失败"
+        RepairStepStatus.SKIPPED -> "跳过"
+    }
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Box(
+            modifier = Modifier
+                .padding(top = 5.dp)
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(step.label, style = MaterialTheme.typography.bodyMedium)
+            if (step.detail.isNotBlank()) {
+                Text(
+                    step.detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                )
+            }
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall, color = color)
+    }
 }
 
 @Composable
@@ -195,7 +304,13 @@ private fun NetworkSection(status: DaemonStatus, alerts: LogAlerts?) {
     )
     NetworkRow("节点", status.node?.takeIf { it.isNotBlank() } ?: "—")
     alerts?.certificateFailures?.takeIf { it > 0 }?.let { count ->
-        NetworkRow("节点证书", "$count 次校验失败，检查节点证书链", error = true)
+        val expiredAt = Format.rfc3339(alerts.certificateExpiredAt)
+        val detail = when {
+            expiredAt != null -> "$count 次失败，证书已于 $expiredAt 过期"
+            alerts.expiredCertificates > 0 -> "$count 次失败，证书不在有效期内"
+            else -> "$count 次失败，自签名或名称不匹配"
+        }
+        NetworkRow("节点证书", detail, error = true)
     }
     status.restarts?.takeIf { it > 0 }?.let { count ->
         NetworkRow(

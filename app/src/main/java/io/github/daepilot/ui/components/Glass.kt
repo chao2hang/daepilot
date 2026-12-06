@@ -1,12 +1,16 @@
 package io.github.daepilot.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,24 +35,29 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeChild
 import io.github.daepilot.ui.theme.AmbientMode
 import io.github.daepilot.ui.theme.LocalDaeGlassPalette
+import io.github.daepilot.ui.theme.LocalHazeState
+import io.github.daepilot.ui.theme.LocalLiquidBlurEnabled
 
 /** One squircle scale for every glass panel, so cards, sheets and the dock read
  *  as the same material. Small controls keep their own tighter radius. */
@@ -61,8 +70,19 @@ val DaeGlassHeroShape: Shape = RoundedCornerShape(34.dp)
 /** List rows and floating bars share a tighter step of the same scale. */
 val DaeGlassRowShape: Shape = RoundedCornerShape(20.dp)
 
-/** Large, slowly shifting light pools behind the translucent layers. The two
- *  active colours follow the daemon state so the glass feels environment-aware. */
+enum class GlassTier {
+    /** Top-level feature surface with strongest backdrop blur and deeper shadow. */
+    Hero,
+
+    /** Standard floating glass panel with real-time backdrop blur and diagonal rim. */
+    Card,
+
+    /** Inner sub-panel inside a glass card; uses a light fill without competing blur or thick rim. */
+    Nested,
+}
+
+/** Large, luminous light pools behind the translucent layers so real-time blur
+ *  and refraction show rich tonal depth in both OLED dark and light modes. */
 @Composable
 fun AmbientBackground(
     mode: AmbientMode,
@@ -73,55 +93,55 @@ fun AmbientBackground(
     val deep by animateColorAsState(palette.ambientDeep, tween(900), label = "ambientDeep")
     val intensity = when (mode) {
         AmbientMode.Running -> 1f
-        AmbientMode.Setup -> 0.8f
-        AmbientMode.Idle -> 0.45f
+        AmbientMode.Setup -> 0.85f
+        AmbientMode.Idle -> 0.55f
     }
-    val coolAlpha = (if (palette.isDark) 0.34f else 0.12f) * intensity
-    val deepAlpha = (if (palette.isDark) 0.26f else 0.09f) * intensity
+    val coolAlpha = (if (palette.isDark) 0.48f else 0.22f) * intensity
+    val deepAlpha = (if (palette.isDark) 0.36f else 0.16f) * intensity
 
     Canvas(modifier.fillMaxSize()) {
         drawRect(Brush.verticalGradient(listOf(palette.baseTop, palette.baseBottom)))
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(cool.copy(alpha = coolAlpha), Color.Transparent),
-                center = Offset(size.width * 0.88f, size.height * 0.02f),
-                radius = size.width * 1.05f,
+                center = Offset(size.width * 0.86f, size.height * 0.06f),
+                radius = size.width * 0.92f,
             ),
-            radius = size.width * 1.05f,
-            center = Offset(size.width * 0.88f, size.height * 0.02f),
+            radius = size.width * 0.92f,
+            center = Offset(size.width * 0.86f, size.height * 0.06f),
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(deep.copy(alpha = deepAlpha), Color.Transparent),
-                center = Offset(size.width * 0.05f, size.height * 0.55f),
-                radius = size.width * 0.85f,
+                center = Offset(size.width * 0.08f, size.height * 0.46f),
+                radius = size.width * 0.82f,
             ),
-            radius = size.width * 0.85f,
-            center = Offset(size.width * 0.05f, size.height * 0.55f),
+            radius = size.width * 0.82f,
+            center = Offset(size.width * 0.08f, size.height * 0.46f),
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(cool.copy(alpha = coolAlpha * 0.6f), Color.Transparent),
-                center = Offset(size.width * 0.95f, size.height * 0.92f),
-                radius = size.width * 0.75f,
+                colors = listOf(cool.copy(alpha = coolAlpha * 0.72f), Color.Transparent),
+                center = Offset(size.width * 0.92f, size.height * 0.88f),
+                radius = size.width * 0.78f,
             ),
-            radius = size.width * 0.75f,
-            center = Offset(size.width * 0.95f, size.height * 0.92f),
+            radius = size.width * 0.78f,
+            center = Offset(size.width * 0.92f, size.height * 0.88f),
         )
         drawRect(
             Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (palette.isDark) 0.05f else 0.10f),
+                    Color.White.copy(alpha = if (palette.isDark) 0.04f else 0.14f),
                     Color.Transparent,
                 ),
-                endY = size.height * 0.30f,
+                endY = size.height * 0.28f,
             ),
         )
     }
 }
 
-/** The shared soft-glass surface: a translucent vertical gradient, a light-catching
- *  edge and an ambient shadow. Pass [tone] to tint a selected row. */
+/** Liquid glass surface: real-time backdrop blur (via [LocalHazeState]), a
+ *  translucent gradient tint, and a 45-degree diagonal specular rim. */
 @Composable
 fun GlassSurface(
     modifier: Modifier = Modifier,
@@ -130,40 +150,111 @@ fun GlassSurface(
     spacing: Dp = 12.dp,
     elevation: Dp = 10.dp,
     tone: Color? = null,
+    tier: GlassTier = GlassTier.Card,
+    blur: Boolean = true,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalDaeGlassPalette.current
+    val hazeState = LocalHazeState.current
+    val blurEnabled = LocalLiquidBlurEnabled.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+        label = "glassPressScale",
+    )
+
+    val useBlur = blur && tier != GlassTier.Nested && blurEnabled && hazeState != null
+    val effectiveElevation = if (tier == GlassTier.Nested) 0.dp else elevation
+
     val base = modifier
-        .shadow(
-            elevation = elevation,
-            shape = shape,
-            clip = false,
-            ambientColor = palette.shadow,
-            spotColor = palette.shadow,
+        .graphicsLayer {
+            if (onClick != null) {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+        }
+        .then(
+            if (effectiveElevation > 0.dp) {
+                Modifier.shadow(
+                    elevation = effectiveElevation,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = palette.shadow,
+                    spotColor = palette.shadow,
+                )
+            } else {
+                Modifier
+            },
         )
         .clip(shape)
-        .background(Brush.verticalGradient(listOf(palette.glassTop, palette.glassBottom)))
-    val tinted = if (tone != null) {
-        base.background(tone.copy(alpha = 0.08f))
-    } else {
-        base
-    }
-    Column(
-        modifier = tinted
-            .border(1.dp, Brush.verticalGradient(listOf(palette.borderTop, palette.borderBottom)), shape)
-            .drawWithContent {
-                drawContent()
-                val line = 1.dp.toPx()
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        listOf(Color.Transparent, palette.innerHighlight, Color.Transparent),
+        .then(
+            if (useBlur && hazeState != null) {
+                val style = HazeStyle(
+                    backgroundColor = MaterialTheme.colorScheme.surface,
+                    tints = listOf(
+                        HazeTint(
+                            if (palette.isDark) {
+                                Color.White.copy(alpha = 0.055f)
+                            } else {
+                                Color.White.copy(alpha = 0.44f)
+                            },
+                        ),
                     ),
-                    topLeft = Offset(size.width * 0.08f, line / 2),
-                    size = Size(size.width * 0.84f, line),
+                    blurRadius = if (tier == GlassTier.Hero) 30.dp else 24.dp,
+                    noiseFactor = 0.03f,
+                    fallbackTint = HazeTint(palette.fallbackTint),
                 )
-            }
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                Modifier.hazeChild(hazeState, style)
+            } else if (tier == GlassTier.Nested) {
+                Modifier.background(palette.nestedFill)
+            } else {
+                Modifier.background(Brush.verticalGradient(listOf(palette.glassTop, palette.glassBottom)))
+            },
+        )
+        .then(
+            if (tone != null) {
+                Modifier.background(tone.copy(alpha = 0.10f))
+            } else {
+                Modifier
+            },
+        )
+        .then(
+            if (pressed && onClick != null) {
+                Modifier.background(Color.White.copy(alpha = if (palette.isDark) 0.06f else 0.18f))
+            } else {
+                Modifier
+            },
+        )
+
+    val borderBrush = if (tier == GlassTier.Nested) {
+        Brush.linearGradient(
+            listOf(
+                palette.borderTop.copy(alpha = palette.borderTop.alpha * 0.35f),
+                palette.borderMid.copy(alpha = 0.02f),
+                palette.borderBottom.copy(alpha = palette.borderBottom.alpha * 0.35f),
+            ),
+        )
+    } else {
+        Brush.linearGradient(listOf(palette.borderTop, palette.borderMid, palette.borderBottom))
+    }
+
+    Column(
+        modifier = base
+            .border(if (tier == GlassTier.Nested) 0.75.dp else 1.dp, borderBrush, shape)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .padding(contentPadding),
         verticalArrangement = Arrangement.spacedBy(spacing),
         content = content,
@@ -191,13 +282,32 @@ fun GlassIconButton(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDaeGlassPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 560f),
+        label = "iconButtonScale",
+    )
     Box(
         modifier = modifier
             .size(44.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(CircleShape)
             .background(Brush.verticalGradient(listOf(palette.glassTop, palette.glassBottom)))
-            .border(1.dp, Brush.verticalGradient(listOf(palette.borderTop, palette.borderBottom)), CircleShape)
-            .clickable(onClick = onClick),
+            .border(
+                1.dp,
+                Brush.linearGradient(listOf(palette.borderTop, palette.borderMid, palette.borderBottom)),
+                CircleShape,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -218,41 +328,59 @@ fun GlassAction(
     enabled: Boolean = true,
 ) {
     val palette = LocalDaeGlassPalette.current
-    val shape = RoundedCornerShape(18.dp)
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.alpha(if (enabled) 1f else 0.55f),
-        shape = shape,
-        color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(
-            1.dp,
-            Brush.verticalGradient(listOf(palette.borderTop, palette.borderBottom)),
-        ),
+    val shape = CircleShape
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 540f),
+        label = "glassActionScale",
+    )
+    Row(
+        modifier = modifier
+            .alpha(if (enabled) 1f else 0.55f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(palette.glassTop, palette.glassBottom)))
+            .then(
+                if (pressed && enabled) {
+                    Modifier.background(Color.White.copy(alpha = if (palette.isDark) 0.08f else 0.22f))
+                } else {
+                    Modifier
+                },
+            )
+            .border(
+                1.dp,
+                Brush.linearGradient(listOf(palette.borderTop, palette.borderMid, palette.borderBottom)),
+                shape,
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .clip(shape)
-                .background(Brush.verticalGradient(listOf(palette.glassTop, palette.glassBottom)))
-                .padding(horizontal = 10.dp, vertical = 11.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(17.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                label,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(17.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -314,38 +442,94 @@ fun DaeChip(
     label: String,
     modifier: Modifier = Modifier,
 ) {
-    val background by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else Color.Transparent,
-        tween(180),
-        label = "chipBackground",
+    val palette = LocalDaeGlassPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 540f),
+        label = "chipScale",
     )
-    val borderColor by animateColorAsState(
-        if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    val topAlpha by animateFloatAsState(
+        targetValue = if (selected) {
+            if (palette.isDark) 0.22f else 0.88f
         } else {
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            if (palette.isDark) 0.06f else 0.42f
         },
-        tween(180),
-        label = "chipBorder",
+        animationSpec = tween(180),
+        label = "chipTopAlpha",
     )
-    Surface(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 40.dp),
-        shape = CircleShape,
-        color = background,
-        contentColor = if (selected) {
-            MaterialTheme.colorScheme.primary
+    val bottomAlpha by animateFloatAsState(
+        targetValue = if (selected) {
+            if (palette.isDark) 0.11f else 0.62f
+        } else {
+            if (palette.isDark) 0.025f else 0.24f
+        },
+        animationSpec = tween(180),
+        label = "chipBottomAlpha",
+    )
+    val accentTint by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = if (palette.isDark) 0.16f else 0.10f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(180),
+        label = "chipAccentTint",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) {
+            if (palette.isDark) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        border = BorderStroke(1.dp, borderColor),
+        animationSpec = tween(180),
+        label = "chipTextColor",
+    )
+    val borderBrush = if (selected) {
+        Brush.linearGradient(listOf(palette.borderTop, palette.borderMid, palette.borderBottom))
+    } else {
+        Brush.linearGradient(
+            listOf(
+                palette.borderTop.copy(alpha = palette.borderTop.alpha * 0.35f),
+                palette.borderMid.copy(alpha = 0.03f),
+                palette.borderBottom.copy(alpha = palette.borderBottom.alpha * 0.35f),
+            ),
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 38.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = topAlpha),
+                        Color.White.copy(alpha = bottomAlpha),
+                    ),
+                ),
+            )
+            .background(accentTint)
+            .border(if (selected) 1.dp else 0.75.dp, borderBrush, CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
             style = MaterialTheme.typography.labelLarge,
+            color = textColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
         )
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
@@ -61,6 +62,7 @@ fun SubscriptionsScreen(
     viewModel: AppViewModel,
     snapshot: AppSnapshot,
     busy: Boolean,
+    onBack: (() -> Unit)? = null,
 ) {
     var showAdd by remember { mutableStateOf(false) }
     var showImport by remember { mutableStateOf(false) }
@@ -81,6 +83,13 @@ fun SubscriptionsScreen(
             ScreenHeader(
                 title = "订阅",
                 subtitle = "${snapshot.subscriptions.size} 个订阅 · ${snapshot.nodes.size} 个节点",
+                leading = onBack?.let { back ->
+                    {
+                        IconButton(onClick = back) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        }
+                    }
+                },
                 actions = {
                     if (busy) {
                         CircularProgressIndicator(
