@@ -4,11 +4,10 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Clean silhouette for Android 13+ themed monochrome icons -->
     <path
         android:fillColor="#FF000000"
-        android:pathData="M32,52 L75,38 L52,65 L47,55 Z" />
+        android:pathData="M34,33 L76,54 L54,54 L34,42 Z" />
     <path
         android:fillColor="#99000000"
-        android:pathData="M34,63 L74,47 L56,74 L48,61 Z" />
+        android:pathData="M34,75 L76,54 L54,54 L34,66 Z" />
 </vector>
