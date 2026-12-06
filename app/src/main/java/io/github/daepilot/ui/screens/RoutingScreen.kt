@@ -237,6 +237,7 @@ fun RoutingScreen(
     var foreignDns by rememberSaveable(snapshot.dns) { mutableStateOf(snapshot.dns.foreignUpstream) }
     var useDomestic by rememberSaveable(snapshot.dns) { mutableStateOf(snapshot.dns.useDomesticForCn) }
     var blockIpv6 by rememberSaveable(snapshot.dns) { mutableStateOf(snapshot.dns.blockIpv6) }
+    var blockQuic by rememberSaveable(snapshot.dns) { mutableStateOf(snapshot.dns.blockQuic) }
     var dnsEditor by rememberSaveable(stateSaver = DnsFieldSaver) {
         mutableStateOf<DnsField?>(null)
     }
@@ -244,7 +245,8 @@ fun RoutingScreen(
     val dnsDirty = domesticDns != snapshot.dns.domesticUpstream ||
         foreignDns != snapshot.dns.foreignUpstream ||
         useDomestic != snapshot.dns.useDomesticForCn ||
-        blockIpv6 != snapshot.dns.blockIpv6
+        blockIpv6 != snapshot.dns.blockIpv6 ||
+        blockQuic != snapshot.dns.blockQuic
 
     val customGroups = remember(snapshot.groups) {
         snapshot.groups.filter { it.enabled && !it.builtIn }
@@ -479,6 +481,12 @@ fun RoutingScreen(
                     checked = blockIpv6,
                     onCheckedChange = { blockIpv6 = it },
                 )
+                DnsSwitchRow(
+                    title = "阻止海外 QUIC (UDP 443)",
+                    description = "强制视频与网页走 TCP，避免蜂窝或 Hysteria2 下播放卡顿",
+                    checked = blockQuic,
+                    onCheckedChange = { blockQuic = it },
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -500,6 +508,7 @@ fun RoutingScreen(
                                     foreignUpstream = foreignDns.trim(),
                                     useDomesticForCn = useDomestic,
                                     blockIpv6 = blockIpv6,
+                                    blockQuic = blockQuic,
                                 ),
                             )
                         },

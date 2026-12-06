@@ -439,6 +439,13 @@ object DaeConfigRenderer {
                 append("  ipversion(6) -> block\n")
             }
         }
+        if (spec.dns.blockQuic) {
+            if (spec.template == RoutingTemplate.BYPASS_MAINLAND) {
+                append("  l4proto(udp) && dport(443) && !dip(geoip:cn) -> block\n")
+            } else {
+                append("  l4proto(udp) && dport(443) -> block\n")
+            }
+        }
 
         appendCustomRules(otherRules, validTargets, aliasTargets)
 

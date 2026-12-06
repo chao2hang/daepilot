@@ -32,7 +32,7 @@ object DaeConfigValidator {
         if (expr.contains("->")) return Validation(false, "只需填写匹配条件，出口在下方选择")
         if (!balanced(expr)) return Validation(false, "括号或引号不匹配")
 
-        val calls = Regex("""([a-z_]+)\s*\(""").findAll(expr).map { it.groupValues[1] }.toList()
+        val calls = Regex("""([a-z0-9_]+)\s*\(""").findAll(expr).map { it.groupValues[1] }.toList()
         if (calls.isEmpty()) return Validation(false, "至少需要一个匹配函数，例如 domain(geosite:cn)")
         val unknown = calls.filterNot { it in functions }
         if (unknown.isNotEmpty()) {

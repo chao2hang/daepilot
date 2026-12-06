@@ -10,6 +10,7 @@ class DaeConfigValidatorTest {
     fun acceptsSimpleRoutingRule() {
         assertTrue(DaeConfigValidator.validateRule("domain(geosite:cn)").ok)
         assertTrue(DaeConfigValidator.validateRule("dip(geoip:cn) && dport(443)").ok)
+        assertTrue(DaeConfigValidator.validateRule("l4proto(udp) && dport(443)").ok)
         assertTrue(DaeConfigValidator.validateRule("pname(com.example.app)").ok)
     }
 

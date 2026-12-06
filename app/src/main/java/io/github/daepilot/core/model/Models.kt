@@ -167,6 +167,9 @@ data class DnsConfig(
     // IPv4-only proxies hang on Chrome's AAAA attempts; dropping AAAA for
     // proxied names keeps browsing stable while CN IPv6 stays direct.
     val blockIpv6: Boolean = true,
+    // Overseas QUIC (UDP 443) stalls easily over cellular or UDP-based proxies;
+    // blocking it forces browsers and video players onto reliable TCP TLS 443.
+    val blockQuic: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_DOMESTIC_UPSTREAM = "https://223.5.5.5/dns-query"
