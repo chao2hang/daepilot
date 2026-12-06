@@ -6,7 +6,7 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Minimalist deep obsidian-slate gradient -->
+    <!-- Minimalist deep obsidian background matching Chaos brand -->
     <path android:pathData="M0,0 H108 V108 H0 Z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -15,8 +15,8 @@
                 android:endX="54"
                 android:endY="108"
                 android:type="linear">
-                <item android:color="#FF0E131B" android:offset="0.0" />
-                <item android:color="#FF05070A" android:offset="1.0" />
+                <item android:color="#FF0D1117" android:offset="0.0" />
+                <item android:color="#FF040609" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
