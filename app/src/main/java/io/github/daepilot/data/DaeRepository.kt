@@ -1,5 +1,6 @@
 package io.github.daepilot.data
 
+import io.github.daepilot.core.config.ConfigBackup
 import io.github.daepilot.core.config.DaeConfigRenderer
 import io.github.daepilot.core.model.AppSnapshot
 import io.github.daepilot.core.model.AppSettings
@@ -535,4 +536,50 @@ class DaeRepository(
     }
 
     fun render(snapshot: AppSnapshot): String = DaeConfigRenderer.render(renderSpec(snapshot))
+
+    suspend fun exportBackupJson(): String = withContext(Dispatchers.IO) {
+        ConfigBackup.encode(snapshotNow())
+    }
+
+    suspend fun importBackupJson(raw: String): BackupImportResult = withContext(Dispatchers.IO) {
+        val restored = ConfigBackup.decode(raw)
+        subscriptionDao.deleteAll()
+        if (restored.subscriptions.isNotEmpty()) {
+            subscriptionDao.upsertAll(restored.subscriptions.map { it.toEntity() })
+        }
+        nodeDao.deleteAll()
+        if (restored.nodes.isNotEmpty()) {
+            nodeDao.upsertAll(restored.nodes.map { it.toEntity() })
+        }
+        val selectedNodeId = restored.selectedNodeId?.takeIf { id ->
+            restored.nodes.any { it.id == id }
+        }
+        val defaultGroupId = restored.defaultGroupId?.takeIf { id ->
+            restored.groups.any { it.id == id }
+        }
+        settingsStore.replace(
+            UserConfig(
+                settings = restored.settings,
+                groups = restored.groups,
+                rules = restored.rules,
+                template = restored.template,
+                selectedNodeId = selectedNodeId,
+                defaultGroupId = defaultGroupId,
+                dns = restored.dns,
+            ),
+        )
+        BackupImportResult(
+            subscriptionCount = restored.subscriptions.size,
+            nodeCount = restored.nodes.size,
+            groupCount = restored.groups.size,
+            ruleCount = restored.rules.size,
+        )
+    }
 }
+
+data class BackupImportResult(
+    val subscriptionCount: Int,
+    val nodeCount: Int,
+    val groupCount: Int,
+    val ruleCount: Int,
+)

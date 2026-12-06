@@ -63,11 +63,17 @@ interface SubscriptionDao {
     @Upsert
     suspend fun upsert(entity: SubscriptionEntity)
 
+    @Upsert
+    suspend fun upsertAll(entities: List<SubscriptionEntity>)
+
     @Query("UPDATE subscriptions SET lastUpdatedAt = :at, lastError = :error, nodeCount = :count, etag = :etag WHERE id = :id")
     suspend fun updateResult(id: String, at: Long, error: String?, count: Int, etag: String?)
 
     @Query("DELETE FROM subscriptions WHERE id = :id")
     suspend fun delete(id: String)
+
+    @Query("DELETE FROM subscriptions")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -98,6 +104,9 @@ interface NodeDao {
 
     @Query("DELETE FROM nodes WHERE id = :id")
     suspend fun delete(id: String)
+
+    @Query("DELETE FROM nodes")
+    suspend fun deleteAll()
 
     @Query("UPDATE nodes SET latencyMs = :latency, lastTestedAt = :at WHERE id = :id")
     suspend fun updateLatency(id: String, latency: Int?, at: Long)

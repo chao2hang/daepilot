@@ -1248,6 +1248,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         repo.updateSettings(transform)
     }
 
+    suspend fun exportBackupJson(): String = repo.exportBackupJson()
+
+    fun importBackupJson(raw: String) = viewModelScope.launch {
+        withBusy {
+            val imported = runCatching { repo.importBackupJson(raw) }.getOrElse { error ->
+                notify("导入配置失败：${error.message ?: "格式错误"}")
+                return@withBusy
+            }
+            if (status.value.running) {
+                val applied = daemon.applyConfig(
+                    repo.render(repo.snapshotNow()),
+                    reload = true,
+                )
+                if (!applied.ok) {
+                    notify("配置已导入，但热重载失败：${applied.message}")
+                    return@withBusy
+                }
+            }
+            notify(
+                "已导入配置：${imported.nodeCount} 个节点 · ${imported.ruleCount} 条规则 · ${imported.groupCount} 个分组",
+            )
+        }
+        refreshStatus()
+    }
+
+    fun notifyMessage(text: String) {
+        notify(text)
+    }
+
     fun setBootStart(enabled: Boolean) = viewModelScope.launch {
         repo.updateSettings { it.copy(bootStart = enabled) }
         val result = if (enabled) daemon.enableBootStart() else daemon.disableBootStart()

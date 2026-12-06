@@ -1,6 +1,8 @@
 package io.github.daepilot.ui.screens
 
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -31,6 +33,8 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
@@ -50,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +63,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -66,6 +72,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import io.github.daepilot.BuildConfig
 import io.github.daepilot.core.model.AppSnapshot
 import io.github.daepilot.core.model.CompatibilityReport
@@ -109,6 +121,46 @@ fun SettingsScreen(
     var showLevelDialog by remember { mutableStateOf(false) }
     var showUploadConfirm by remember { mutableStateOf(false) }
     var showAccentSheet by remember { mutableStateOf(false) }
+    var pendingImportJson by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val json = viewModel.exportBackupJson()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("无法打开目标文件")
+                }
+            }.onSuccess {
+                viewModel.notifyMessage("已导出配置备份")
+            }.onFailure { err ->
+                viewModel.notifyMessage("导出失败：${err.message ?: "写入出错"}")
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("无法读取所选文件")
+                }
+            }.onSuccess { raw ->
+                pendingImportJson = raw
+            }.onFailure { err ->
+                viewModel.notifyMessage("读取文件失败：${err.message ?: "读取出错"}")
+            }
+        }
+    }
     val rootState by viewModel.rootState.collectAsStateWithLifecycle()
     val moduleDrift by viewModel.moduleDrift.collectAsStateWithLifecycle()
     val repair by viewModel.repair.collectAsStateWithLifecycle()
@@ -365,6 +417,37 @@ fun SettingsScreen(
                         }
                     },
                 )
+                RowDivider()
+                ListRow(
+                    title = "导出配置",
+                    description = "备份手动节点、订阅、分流规则、分组与设置",
+                    leadingIcon = Icons.Outlined.FileUpload,
+                    onClick = {
+                        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                        exportLauncher.launch("daepilot-backup-$stamp.json")
+                    },
+                    trailing = {
+                        Icon(
+                            Icons.Outlined.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
+                RowDivider()
+                ListRow(
+                    title = "导入配置",
+                    description = "从 JSON 备份恢复节点、规则与设置",
+                    leadingIcon = Icons.Outlined.FileDownload,
+                    onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    trailing = {
+                        Icon(
+                            Icons.Outlined.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
                 if (status.mode == "module-missing") {
                     RowDivider()
                     ListRow(
@@ -508,6 +591,17 @@ fun SettingsScreen(
             onSelect = { choice ->
                 viewModel.updateSettings { it.copy(accentColor = choice.id) }
             },
+        )
+    }
+
+    pendingImportJson?.let { raw ->
+        ConfirmDialog(
+            title = "导入配置备份",
+            message = "导入将覆盖当前的手动节点、订阅、分流规则、分组与设置。确定继续吗？",
+            confirmLabel = "导入并覆盖",
+            destructive = true,
+            onConfirm = { viewModel.importBackupJson(raw) },
+            onDismiss = { pendingImportJson = null },
         )
     }
 }
