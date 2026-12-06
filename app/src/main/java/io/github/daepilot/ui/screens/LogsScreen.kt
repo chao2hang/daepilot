@@ -391,7 +391,7 @@ private fun shareLogs(context: android.content.Context, text: String) {
     if (text.isBlank()) return
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "DaePilot 日志")
+        putExtra(Intent.EXTRA_SUBJECT, "Chaos Pilot 日志")
         putExtra(Intent.EXTRA_TEXT, text)
     }
     context.startActivity(Intent.createChooser(intent, "导出日志"))

@@ -13,7 +13,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "io.github.daepilot"
+        applicationId = "io.github.chaospilot"
         minSdk = 26
         targetSdk = 35
         versionCode = 16

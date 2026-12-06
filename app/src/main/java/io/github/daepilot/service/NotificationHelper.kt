@@ -94,7 +94,7 @@ object NotificationHelper {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        val title = "DaePilot"
+        val title = "Chaos Pilot"
         val runtime = when {
             status.running && status.pid != null -> {
                 // The elapsed time is drawn by the system chronometer, so the

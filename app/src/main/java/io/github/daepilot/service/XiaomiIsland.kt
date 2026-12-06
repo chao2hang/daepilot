@@ -180,7 +180,7 @@ object XiaomiIsland {
                 highlight = true
             }
             ConnectionPhase.APPLYING, ConnectionPhase.VERIFYING -> {
-                frontTitle = "DaePilot"
+                frontTitle = "Chaos Pilot"
                 title = if (phase == ConnectionPhase.APPLYING) "正在切换" else "正在验证"
                 content = listOf(connection.target, connection.detail)
                     .filter { it.isNotBlank() }
@@ -190,7 +190,7 @@ object XiaomiIsland {
                 highlight = false
             }
             ConnectionPhase.FAILED -> {
-                frontTitle = "DaePilot"
+                frontTitle = "Chaos Pilot"
                 title = "连接异常"
                 content = listOf(connection.target, connection.detail.ifBlank { "出口不可达" })
                     .filter { it.isNotBlank() }
@@ -223,7 +223,7 @@ object XiaomiIsland {
             .put(
                 "baseInfo",
                 JSONObject()
-                    .put("title", "DaePilot · $frontTitle")
+                    .put("title", "Chaos Pilot · $frontTitle")
                     .put("content", detailText)
                     .put("colorTitle", "#006EFF")
                     .put("type", 2),

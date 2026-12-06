@@ -163,10 +163,10 @@ class ControlService : Service() {
     }
 
     companion object {
-        const val ACTION_START_DAEMON = "io.github.daepilot.action.START_DAEMON"
-        const val ACTION_STOP_DAEMON = "io.github.daepilot.action.STOP_DAEMON"
-        const val ACTION_RELOAD = "io.github.daepilot.action.RELOAD"
-        const val ACTION_REFRESH = "io.github.daepilot.action.REFRESH"
-        const val ACTION_STOP_SERVICE = "io.github.daepilot.action.STOP_SERVICE"
+        const val ACTION_START_DAEMON = "io.github.chaospilot.action.START_DAEMON"
+        const val ACTION_STOP_DAEMON = "io.github.chaospilot.action.STOP_DAEMON"
+        const val ACTION_RELOAD = "io.github.chaospilot.action.RELOAD"
+        const val ACTION_REFRESH = "io.github.chaospilot.action.REFRESH"
+        const val ACTION_STOP_SERVICE = "io.github.chaospilot.action.STOP_SERVICE"
     }
 }

@@ -276,7 +276,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val message = when (result) {
             RootRequestResult.GRANTED -> "已获得 root 权限"
             RootRequestResult.DENIED ->
-                "未获得 root 权限。请在系统授权框中允许 DaePilot；若之前拒绝过，" +
+                "未获得 root 权限。请在系统授权框中允许 Chaos Pilot；若之前拒绝过，" +
                     "请到 Magisk / KernelSU / APatch 中清除本应用的拒绝记录后重试。"
             RootRequestResult.TIMEOUT -> "等待 root 授权超时，请重新点击「请求 root 权限」。"
             RootRequestResult.ERROR -> "无法发起 root 请求，请确认已安装 Magisk / KernelSU / APatch。"
